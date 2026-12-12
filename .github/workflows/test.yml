@@ -29,3 +29,10 @@ jobs:
       - run: python -m playwright install chromium
       - name: Verify release contents and test extracted package
         run: python package.py --test
+      - name: Retain the tested platform archive
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: package-${{ runner.os }}
+          path: dist/${{ runner.os == 'Windows' && '*.zip' || '*.tar.gz' }}
+          if-no-files-found: error
+          retention-days: 7

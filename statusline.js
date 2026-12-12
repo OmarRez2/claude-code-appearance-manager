@@ -282,7 +282,7 @@ function resetInfo(epochSec, h12, tz, tight) {
   if (epochSec === null || Math.abs(epochSec) > 8.64e12) return null
   const zone = tz === 'system' ? undefined : tz
   const at = new Date(epochSec * 1000), now = new Date()
-  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', hour12: h12 }).formatToParts(at)
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hour: 'numeric', minute: '2-digit', hourCycle: h12 ? "h12" : "h23" }).formatToParts(at)
   const get = (t) => (parts.find((p) => p.type === t) || {}).value || ''
   const hh = get('hour'), mm = get('minute'), ap = get('dayPeriod').toUpperCase()
   const time = h12 ? `${hh}:${mm} ${ap}` : `${hh.padStart(2, '0')}:${mm}`
@@ -323,7 +323,7 @@ function sessionTokens(transcript) {
   if (!stat.isFile()) return null
   const cacheFile = path.join(CACHE_DIR, `tok-${keyOf(transcript)}.json`)
   let st = readJson(cacheFile)
-  if (!st || st.path !== transcript || st.offset > stat.size) st = { path: transcript, offset: 0, input: 0, output: 0, recent: {} }
+  if (!st || st.identity !== stat.ino || st.offset > stat.size || st.offset === stat.size && st.modified !== stat.mtimeMs) st = { identity: stat.ino, offset: 0, input: 0, output: 0, recent: {} }
   while (stat.size > st.offset) {
     let fd
     try {
@@ -352,6 +352,7 @@ function sessionTokens(transcript) {
         st.offset += lastNl + 1
         const ids = Object.keys(st.recent)
         if (ids.length > 64) for (const k of ids.slice(0, ids.length - 64)) delete st.recent[k]
+        st.modified = stat.mtimeMs
         writeJson(cacheFile, st)
       }
     } catch { return null } finally { if (fd !== undefined) try { fs.closeSync(fd) } catch { /* ignore */ } }

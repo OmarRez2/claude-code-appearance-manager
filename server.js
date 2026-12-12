@@ -188,7 +188,7 @@ function deleteTheme(id) {
 
 // ───────────────────────────── preview samples ─────────────────────────────
 function samples() {
-  const latest = process.env.CAM_NO_PREVIEW ? null : readJson(LAST_INPUT)
+  const latest = process.env.CAM_NO_PREVIEW === '1' ? null : readJson(LAST_INPUT)
   const live = latest && Date.now()-latest._at < 86400000 ? latest : null
   const now = Math.floor(Date.now() / 1000)
   const base = {
@@ -329,6 +329,7 @@ async function handle(req, res) {
     return send(res, 200, body, type)
   }
   if (!url.pathname.startsWith('/api/')) return send(res, 404, { error: 'Not found' })
+  if (req.headers['sec-fetch-site']==='cross-site') return send(res,403,{error:'Cross-site request'})
   const given = Buffer.from(String(req.headers['x-cc-token'] || ''))
   const want = Buffer.from(TOKEN)
   if (given.length !== want.length || !crypto.timingSafeEqual(given, want)) return send(res, 403, { error: 'Forbidden' })
@@ -339,7 +340,7 @@ async function handle(req, res) {
   try {
     switch (route) {
       case 'GET /api/state': return send(res, 200, state())
-      case 'POST /api/ping': return send(res, 200, { ok: true, timestamp:readJson(LAST_INPUT)?._at || null, fonts: fontList ? fontList.length : null })
+      case 'POST /api/ping': return send(res, 200, { ok: true, timestamp:process.env.CAM_NO_PREVIEW === '1' ? null : readJson(LAST_INPUT)?._at || null, fonts: fontList ? fontList.length : null })
       case 'GET /api/fonts': return send(res, 200, { fonts: fontList })
       case 'POST /api/preview': { const b = await readBody(req); return send(res, 200, preview(b.config, b.cols, b.sample)) }
       case 'POST /api/validate': { const b = await readBody(req); return send(res, 200, { ok: true, config: validateConfig(b.config) }) }

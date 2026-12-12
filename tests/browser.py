@@ -1,5 +1,6 @@
 """Exercise the actual editor in an empty Claude configuration directory."""
 import json
+import re
 import os
 import subprocess
 import sys
@@ -33,14 +34,18 @@ def exercise(page):
     expect(chips.first).to_have_attribute("title", title)
     click("Revert")
     click("Meters & bars")
-    assert loc("#editor input[type=range]").count()
+    loc(".bar-style").last.click()
+    expect(loc(".bar-style").last).to_have_class(re.compile("on"))
+    width = loc('input[aria-label="Bar width (cells)"]')
+    width.press("End")
+    expect(width).to_have_value("40")
     click("Status colours")
     loc(".hex").first.fill("#336699")
     click("Claude Code theme")
     loc('[aria-label="claude HEX"]').fill("#abcd12")
     click("Terminal & font")
     loc('input[list="fontList"]').fill("Courier New")
-    expect(loc("#termBody")).to_have_css("font-family", __import__('re').compile("Courier New"))
+    expect(loc("#termBody")).to_have_css("font-family", re.compile("Courier New"))
     loc("#sampleSel").select_option("busy")
     expect(loc("#termBody")).to_contain_text("92%")
     loc("#colsRange").press("Home")
@@ -68,6 +73,18 @@ def exercise(page):
     if "--screenshots" in sys.argv:
         loc("#toasts .toast").first.wait_for(state="hidden",timeout=15000)
         page.screenshot(path="docs/presets.png")
+    click("Duplicate")
+    loc("#dlgInput").fill("Copy")
+    loc("#dlgOk").click()
+    expect(loc(".theme-card")).to_have_count(10)
+    card = loc(".theme-card").filter(has_text="Editing now")
+    card.get_by_text("Rename",exact=True).click()
+    loc("#dlgInput").fill("Renamed copy")
+    loc("#dlgOk").click()
+    expect(card).to_contain_text("Renamed copy")
+    card.get_by_text("Delete",exact=True).click()
+    loc("#dlgOk").click()
+    expect(loc(".theme-card")).to_have_count(9)
     click("Restore defaults")
     loc("#dlgOk").click()
     expect(loc("#statusPill")).to_have_text("Applied")
@@ -84,7 +101,14 @@ def exercise(page):
 
 with tempfile.TemporaryDirectory() as root, sync_playwright() as pw:
     env = dict(os.environ, CLAUDE_CONFIG_DIR=root, LOCALAPPDATA=str(Path(root)/"local"))
-    child = subprocess.Popen(["node","server.js","--no-open"],env=env,stdout=subprocess.PIPE,text=True)
+    if os.name == "nt":
+        install = ["cmd.exe", "/d", "/c", "install.cmd"]
+        start = ["cmd.exe", "/d", "/c", "start.cmd"]
+    else:
+        install = ["sh", "install.sh"]
+        start = ["sh", "start.sh"]
+    subprocess.run([*install,"install"],env=env,check=True)
+    child = subprocess.Popen([*start,"--no-open"],env=env,stdout=subprocess.PIPE,text=True)
     try:
         url = child.stdout.readline().strip()
         assert url.startswith("http://127.0.0.1:")
@@ -92,7 +116,9 @@ with tempfile.TemporaryDirectory() as root, sync_playwright() as pw:
         try:
             exercise(browser.new_page(viewport={"width":1600,"height":1000}))
             assert child.wait(timeout=10) == 0
-            print("Chromium editor workflow passed")
+            subprocess.run([*install,"uninstall"],env=env,check=True)
+            assert not (Path(root)/"appearance-manager-data/app").exists()
+            print("Platform launcher and Chromium editor workflow passed")
         finally:
             browser.close()
     finally:

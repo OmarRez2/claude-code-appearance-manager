@@ -33,7 +33,9 @@ with zipfile.ZipFile(windows,"w") as z, unix.open("wb") as out, \
             if file.endswith(".cmd"):
                 data = data.replace(b"\n",b"\r\n")
         name = stem+"/"+file
-        z.writestr(zipfile.ZipInfo(name),data)
+        entry_zip = zipfile.ZipInfo(name)
+        entry_zip.create_system = 0
+        z.writestr(entry_zip,data)
         entry = tarfile.TarInfo(name)
         entry.size = len(data)
         entry.mode = 0o755 if file.endswith(".sh") else 0o644

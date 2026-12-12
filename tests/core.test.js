@@ -70,6 +70,10 @@ test('hook, deduplicated transcript usage, redacted preview and stdin',()=>{
   const sample=read(path.join(CACHE_DIR,'last-input.json'))
   assert.ok(!sample.includes('do-not-save')&&!sample.includes(transcript))
   assert.equal(JSON.parse(sample).totals.output,8)
+  fs.appendFileSync(transcript,event(9))
+  const next=plain(run('statusline.js',[],json({...session,transcript_path:transcript})))
+  assert.match(next,/11 in \/ 9 out/)
+  assert.ok(!fs.readdirSync(CACHE_DIR).some(name=>read(path.join(CACHE_DIR,name)).includes('example.jsonl')))
 })
 test('loopback access, previews, theme library, activate, apply and undo',async t=>{
   const child=spawn(process.execPath,['setup.js','start','--no-open'],{stdio:['ignore','pipe','inherit']})
@@ -90,6 +94,7 @@ test('loopback access, previews, theme library, activate, apply and undo',async 
   assert.equal((await send('state',undefined,{origin:'https://example.org'})).status,403)
   assert.equal((await fetch(link.origin+'/server.js')).status,404)
   assert.equal((await send('validate',{config:{}})).status,400)
+  assert.equal((await send('validate',{config:{statusline:{},padding:'x'.repeat(1<<20)}})).status,413)
   const state=await api('state')
   assert.equal(state.active.name,'Compact')
   assert.equal(state.connected,true)
