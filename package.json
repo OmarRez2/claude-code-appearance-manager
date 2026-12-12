@@ -1,0 +1,8 @@
+{
+  "name": "claude-code-appearance-manager",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "engines": {"node": ">=22"},
+  "scripts": {"test": "node --test tests/core.test.js", "start": "node server.js"}
+}

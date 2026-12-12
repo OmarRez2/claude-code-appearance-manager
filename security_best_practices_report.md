@@ -1,0 +1,20 @@
+# Security and production review
+
+The original app combined a loopback server with writable Claude settings and a renderer loaded from outside the distribution. The new build separates executable code from user settings, narrows preview data and records recovery information before changes. References below locate fixes in the release source.
+
+| ID | Severity | Finding and response |
+| --- | --- | --- |
+| CAM-01 | High | Any local client could read the API token from the landing page. `server.js:294–340` uses a random bearer token, exact host and origin checks, constant-time comparison, static routes, no-store and a restrictive CSP. `public/app.js:3–4` reads and clears the launch fragment. |
+| CAM-02 | High | Full session JSON in a shared temporary location exposed private metadata and let preview follow cached paths. `statusline.js:418–422,734–751` separates preview from Git and transcript access and caches selected display fields in a private directory. |
+| CAM-03 | High | A textual theme replacement could affect a nested key without a backup. `storage.js:89–139` parses the root object, saves originals, tracks changed fields and checks conflicts. Invalid settings fail closed. |
+| CAM-04 | Medium | Predictable temporary names, unchecked history paths and partial writes increased data-loss risk. `storage.js:20–88` checks links, stages exclusive writes, serializes changes and attempts rollback on errors. `server.js:104–148` uses fixed output keys and constrained history filenames. |
+| CAM-05 | Medium | External script loading, unbounded transcript reads and control characters in rendered data increased risk. `server.js:37–41` uses the packaged renderer. `statusline.js:200–220,319–361` filters controls and reads transcripts in bounded chunks. |
+| CAM-06 | Medium | An updater could erase local changes. `setup.js:14–74` checks file inventories and hashes before replacing or removing managed code. |
+
+## Remaining boundaries
+
+- Trust the OS account, browser, local PATH, Node installation, release source and workspaces. Same-account processes may read command lines, the lock file or configuration. Windows inherits directory ACLs. No remote access or network forwarding is intended.
+- Settings backups can contain credentials. Keep them private. The last display snapshot can contain a project name, branch, session label and usage. It stops being selected after 24 hours. Set `CAM_NO_PREVIEW=1` for both Claude and the manager to disable capture and replay. Delete the cache after closing both to erase existing display data.
+- Writes are atomic per file. A power loss, external editor race or hostile filesystem can interrupt a multi-file operation. Retain independent backups. Settings must be ordinary JSON with unique keys and safely representable numbers. Re-saving normalizes formatting.
+- No runtime npm dependencies. Browser testing uses Python Playwright only in development and CI. Actions are pinned to commit hashes with read-only repository permissions. Archive checksums provide integrity, not signing.
+- The tests use temporary directories, synthetic sessions and local HTTP checks. This review is not an independent penetration test or certification of Claude or the terminal.

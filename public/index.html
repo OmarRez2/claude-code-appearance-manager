@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<title>Claude Code Appearance Manager</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><img src="/icon.png" alt=""><div><b>Claude Code Appearance Manager</b><span>Status line · theme · terminal</span></div></div>
+  <div class="name-field"><label for="themeName">Theme</label><input id="themeName" type="text" maxlength="60" spellcheck="false"></div>
+  <span id="statusPill" class="pill">Loading…</span>
+  <div class="spacer"></div>
+  <div class="btn-group">
+    <button class="btn ghost" aria-label="Undo" id="undoBtn" title="Undo edit (Ctrl+Z)">↶ Undo</button>
+    <button class="btn ghost" aria-label="Redo" id="redoBtn" title="Redo edit (Ctrl+Y)">↷ Redo</button>
+    <button class="btn ghost" id="revertBtn" title="Discard edits and reload what is applied now">Revert</button>
+  </div>
+  <div class="btn-group">
+    <button class="btn" id="saveBtn" title="Save to My themes (Ctrl+S)">Save</button>
+    <button class="btn" id="saveAsBtn">Save as…</button>
+    <button class="btn" id="importBtn">Import</button>
+    <button class="btn" id="exportBtn">Export</button>
+  </div>
+  <div class="btn-group">
+    <button class="btn" id="defaultsBtn" title="Load and apply the default Codex preset">Restore defaults</button>
+    <button class="btn" id="undoApplyBtn" title="Put back the files as they were before the last Apply">Undo apply</button>
+  </div>
+  <button class="btn primary" id="applyBtn" title="Apply everywhere (Ctrl+Enter)">Apply</button>
+</header>
+<div class="layout">
+  <nav class="tabs" id="tabs" aria-label="Sections"></nav>
+  <section class="editor" id="editor" aria-live="polite"></section>
+  <aside class="preview" id="preview">
+    <div class="preview-bar">
+      <span class="title">Live preview</span>
+      <select id="sampleSel" class="text" aria-label="Preview data"></select>
+      <span class="cols"><label for="colsRange">Width</label><input id="colsRange" type="range" min="40" max="240" value="120"><span id="colsVal" class="mono">120</span> cols</span>
+      <label class="check" title="Scale the terminal to fit this panel"><span class="switch"><input id="fitBox" type="checkbox" checked><i></i></span>Fit</label>
+    </div>
+    <div class="term" id="term">
+      <div class="term-title"><span class="tab"><img src="/icon.png" alt=""><span id="termTab">Claude Code</span></span><span class="wctl">—▢✕</span></div>
+      <div class="term-body" id="termBody"></div>
+    </div>
+    <div class="legend"><b>Status line:</b> uses the bundled renderer and selected sample or recent session. <b>Conversation:</b> an approximation built from your theme colours and simulated terminal settings.</div>
+  </aside>
+</div>
+<dialog id="dlg"><form method="dialog"><h3 id="dlgTitle"></h3><p id="dlgText"></p><input id="dlgInput" class="text" type="text" maxlength="60" style="width:100%"><div class="acts"><button class="btn" value="cancel" formnovalidate type="button" id="dlgCancel">Cancel</button><button class="btn primary" id="dlgOk" value="ok" type="submit">OK</button></div></form></dialog>
+<input type="file" id="fileInput" accept=".json,application/json" hidden>
+<div id="toasts" role="status"></div>
+<script src="/app.js"></script>
+</body>
+</html>

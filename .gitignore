@@ -1,0 +1,10 @@
+node_modules/
+dist/
+output/
+*.log
+.DS_Store
+__pycache__/
+.env*
+*.tmp
+*.lock
+*.claude-appearance.json
