@@ -44,6 +44,18 @@ test('all presets, bar styles, palettes and widths',()=>{
 test('install, malformed settings, hook integration, updates and rollback',()=>{
   writeAtomic(SETTINGS,'{broken')
   setup('install')
+  if(process.platform==='win32'){
+    setup('shortcuts','--shortcuts')
+    setup('verify-shortcuts','--shortcuts')
+    const shortcut=path.join(DATA,'test-links','Claude Code Appearance Manager.lnk')
+    assert.ok(fs.existsSync(shortcut))
+    const version=require('../package.json').version
+    const binary=path.join(DATA,'app','native','Claude Code Appearance Manager.exe')
+    const info=spawnSync('powershell.exe',['-NoProfile','-Command','(Get-Item -LiteralPath $env:CAM_EXE).VersionInfo.FileVersion'],
+      {env:{...process.env,CAM_EXE:binary},encoding:'utf8'})
+    assert.equal(info.stdout.trim(),version+'.0')
+
+  }
   run('setup.js',['connect'],'',false)
   assert.equal(read(SETTINGS),'{broken')
   const src='{"nested":{"theme":"retain"},"statusLine":{"type":"command","command":"previous"},"theme":"light"}'

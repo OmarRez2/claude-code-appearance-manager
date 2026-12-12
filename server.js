@@ -372,16 +372,26 @@ function shutdown() {
 function openWindow(port,token) {
   const url = 'http://127.0.0.1:'+port+'/#'+token
   if (args.includes('--no-open')) return console.log(url)
-  const edge = [process.env['ProgramFiles(x86)'],process.env.ProgramFiles].filter(Boolean)
-    .map(dir=>path.join(dir,'Microsoft','Edge','Application','msedge.exe')).find(f=>fs.existsSync(f))
-  const [cmd,params] = WIN ? edge ? [edge,['--app='+url,'--window-size=1560,980','--user-data-dir='+path.join(DATA,'browser-profile'),'--no-first-run']]
-    : ['rundll32.exe',['url.dll,FileProtocolHandler',url]] : [process.platform==='darwin'?'open':'xdg-open',[url]]
+  const [cmd,params] = [process.platform==='darwin'?'open':'xdg-open',[url]]
   const child = spawn(cmd,params,{detached:true,stdio:'ignore',windowsHide:true})
   child.on('error',()=>console.error('Use node server.js --no-open and open the printed link.'))
   child.unref()
 }
 
 async function main() {
+  if (WIN && !args.includes('--no-open')) {
+    const exe = path.join(APP_DIR,'native','Claude Code Appearance Manager.exe')
+    if (!fs.existsSync(exe) || !fs.existsSync(path.join(APP_DIR,'.managed'))) {
+      console.error('Run node setup.js install and node setup.js start, or use --no-open.')
+      process.exitCode = 1
+      return
+    }
+    const host = spawn(exe,[],{detached:true,stdio:'ignore',windowsHide:false})
+    host.on('error',()=>console.error('Cannot open the native window. Use --no-open.'))
+    host.unref()
+    return
+  }
+  const native = WIN && args.includes('--native')
   fs.mkdirSync(guard(DATA), { recursive: true,mode:0o700 })
   // single instance: an existing healthy server just gets a new window
   const lock = readJson(LOCK_FILE)
@@ -390,7 +400,10 @@ async function main() {
       const r = http.request({ host: '127.0.0.1', port: lock.port, path: '/api/ping', method: 'POST', headers: { 'x-cc-token': lock.token, Host: `127.0.0.1:${lock.port}` }, timeout: 1500 }, (res) => resolve(res.statusCode === 200))
       r.on('error', () => resolve(false)); r.on('timeout', () => { r.destroy(); resolve(false) }); r.end()
     })
-    if (alive) return openWindow(lock.port,lock.token)
+    if (alive) {
+      if (native) process.stdin.resume()
+      return openWindow(lock.port,lock.token)
+    }
   }
   loadFonts()
   const server = http.createServer((req, res) => { handle(req, res).catch((e) => send(res, 500, { error: String(e) })) })
@@ -399,6 +412,12 @@ async function main() {
     writeAtomic(LOCK_FILE, JSON.stringify({ pid: process.pid, port, token: TOKEN, started }))
     openWindow(port,TOKEN)
   })
+  // The native host owns the pipe. EOF also covers an unexpected host exit.
+  if (native) {
+    process.stdin.on('end',shutdown)
+    process.stdin.resume()
+    return
+  }
   // close when the window has gone away (the page pings every 5 s)
   setInterval(() => {
     const idle = lastPing ? Date.now() - lastPing : Date.now() - started

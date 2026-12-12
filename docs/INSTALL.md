@@ -19,6 +19,15 @@ Extract to a new folder, then open a terminal there. Keep the extracted folder f
 
 Close the manager via **Help & support → Close the manager** and stop active Claude sessions before maintenance. Ensure the same absolute `CLAUDE_CONFIG_DIR` is used by Claude and the manager. The default is `~/.claude`. Keep Node installed at the same path or reconnect after changing it.
 
+## Windows shortcuts and pinning
+
+The Windows download requires .NET Framework 4.6.2 or later and Microsoft Edge WebView2 Runtime. WebView2 uses an application-specific data folder. The launcher starts Node without a console and receives its access link through a private pipe. Your browser profile and default browser are unchanged.
+
+1. Start the manager from the Desktop or Start Menu. Check the title and custom icon. Launching again brings the existing window forward.
+2. Right-click the running **Claude Code Appearance Manager** button and choose **Pin to taskbar**. Close the window, then use the pin to reopen it. Windows controls which items are pinned.
+3. Run `node setup.js verify-shortcuts` to verify the target executable, embedded icon location and AppUserModelID. Run `node setup.js shortcuts` with the manager closed to recreate the links. A custom configuration root skips the standard shortcuts to avoid changing the default installation.
+4. Unpin the manager before removing it or rolling back to a pre-native version. Old Edge pins remain independent. The 1.0.0 launcher can still be started via its own extracted release after rollback.
+
 ## Connect
 
 1. Run `node setup.js connect`. This backs up settings and sets `statusLine`. To also record permission mode, use `node setup.js connect --permissions`. It appends a local hook to SessionStart, UserPromptSubmit and Stop. The hook records the mode and timestamp. Mode can lag between events. Running connect later without the flag leaves existing hooks in place.

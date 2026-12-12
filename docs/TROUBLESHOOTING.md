@@ -1,5 +1,9 @@
 # Troubleshooting
 
+**Windows shows Edge on the taskbar.** Check that the shortcut target ends in `native\Claude Code Appearance Manager.exe` and has no arguments. Use the new Start Menu entry. An old Edge pin cannot be converted automatically. The Windows host embeds WebView2, so WebView2 helper processes in Task Manager are expected.
+
+**The Windows host fails to open.** Verify the WebView2 Runtime and Node.js are installed. Run `node setup.js start` to refresh the Node path after moving Node. If a shortcut has another target, preserve it under a different name before creating the manager shortcut. The Windows ZIP includes its native dependencies. Source checkouts require a local build.
+
 **No browser or a refreshed page asks to reopen.** Run `node setup.js start --no-open` and open the entire printed address in a local browser. Keep the link private. The editor clears the fragment after launch. A stale tab can lose access after the idle timeout.
 
 **Missing Claude or fonts.** Check `claude --version`, `node --version` and your PATH. Restart after changing PATH. Linux font discovery uses `fc-list`. Type a family name when enumeration fails. Fonts are cached for a day. Use ASCII glyphs or 256 colours for older terminals.
