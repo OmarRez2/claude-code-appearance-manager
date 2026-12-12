@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Text;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -52,14 +53,23 @@ internal static class Identity {
             Marshal.FinalReleaseComObject(store);
         }
     }
+    // Explorer can expand an 8.3 target while retaining the short icon path.
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern uint GetLongPathName(string path, StringBuilder buffer, uint size);
+    static string Expanded(string path) {
+        var buffer=new StringBuilder(32768);
+        uint length=GetLongPathName(path,buffer,(uint)buffer.Capacity);
+        return length>0 && length<buffer.Capacity ? buffer.ToString() : path;
+    }
+
     internal static void Link(string action, string folder) {
         string file=Path.Combine(folder,Name+".lnk");
-        string exe=Application.ExecutablePath;
+        string exe=Expanded(Application.ExecutablePath);
         dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         dynamic link=shell.CreateShortcut(file);
         if (File.Exists(file)) {
             if ((File.GetAttributes(file)&FileAttributes.ReparsePoint)!=0) throw new IOException("Linked shortcut path");
-            bool same=String.Equals(link.TargetPath,exe,StringComparison.OrdinalIgnoreCase);
+            bool same=String.Equals(Expanded((string)link.TargetPath),exe,StringComparison.OrdinalIgnoreCase);
             string legacy=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),@".claude\appearance-manager\launch.vbs");
             bool old=String.Equals(Path.GetFileName(link.TargetPath),"wscript.exe",StringComparison.OrdinalIgnoreCase)
                 && String.Equals(link.Arguments.Trim('"'),legacy,StringComparison.OrdinalIgnoreCase);
@@ -68,8 +78,14 @@ internal static class Identity {
                 return;
             }
             if (action=="check") {
-                if (!same || link.Arguments!="" || Property(file,false)!=Id || !link.IconLocation.StartsWith(exe))
-                    throw new IOException("Shortcut does not match native identity");
+                if (!same) throw new IOException("Shortcut executable mismatch");
+                if (link.Arguments!="") throw new IOException("Unexpected shortcut arguments");
+                if (Property(file,false)!=Id) throw new IOException("Shortcut AppUserModelID mismatch");
+                string icon=link.IconLocation;
+                int comma=icon.LastIndexOf(',');
+                if (comma<1 || icon.Substring(comma+1).Trim()!="0" ||
+                    !String.Equals(Expanded(icon.Substring(0,comma).Trim('"')),exe,StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Shortcut icon mismatch");
                 return;
             }
             if (!same && !old) throw new IOException("Existing shortcut has another target");
