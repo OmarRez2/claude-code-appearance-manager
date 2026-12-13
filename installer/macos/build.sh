@@ -35,6 +35,13 @@ cp -R "$app" "$dmg_root/"
 ln -s /Applications "$dmg_root/Applications"
 dmg="$out/claude-code-appearance-manager-$version-macos-$arch.dmg"
 rm -f "$dmg"
-hdiutil create -volname "$name" -srcfolder "$dmg_root" -fs HFS+ -format UDZO -ov "$dmg" >/dev/null
+# A newly copied app can be briefly busy on hosted runners. Retry only that error.
+attempt=1
+while ! LC_ALL=C hdiutil create -volname "$name" -srcfolder "$dmg_root" -fs HFS+ -format UDZO -ov "$dmg" >"$work/hdiutil.log" 2>&1; do
+  cat "$work/hdiutil.log" >&2
+  if [ "$attempt" -ge 4 ] || ! grep -q "Resource busy" "$work/hdiutil.log"; then exit 1; fi
+  sleep "$((attempt * 5))"
+  attempt=$((attempt + 1))
+done
 rm -rf "$dmg_root"
 echo "$dmg"
