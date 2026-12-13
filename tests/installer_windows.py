@@ -10,6 +10,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
+from contextlib import contextmanager
 import winreg
 from pathlib import Path
 
@@ -33,12 +35,31 @@ def run(args, env, ok=True, **kw):
     return r
 
 
+@contextmanager
+def test_directory():
+    # WebView2 may release its profile lock shortly after the host exits.
+    # Retry only cleanup, and still fail on persistent errors.
+    temp = tempfile.TemporaryDirectory(prefix="cam installer ")
+    try:
+        yield temp.name
+    finally:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                temp.cleanup()
+                break
+            except OSError as exc:
+                if exc.winerror not in (5, 32, 145) or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.25)
+
+
 def main(installer: Path):
     if not installer.name.endswith("-setup-test.exe"):
         raise ValueError("Only a --test-identity installer is allowed")
     arch = "arm64" if "-windows-arm64-" in installer.name else "x64"
     assert registered() is None, "a previous test install is still registered; uninstall it first"
-    with tempfile.TemporaryDirectory(prefix="cam installer ") as tmp:
+    with test_directory() as tmp:
         root = Path(tmp) / "عربي it's"
         app, cfg, home = root / "App Folder", root / "claude config", root / "app home"
         cfg.mkdir(parents=True)
