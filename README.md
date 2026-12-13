@@ -8,20 +8,20 @@ Design a Claude Code status line in a local editor. Drag components into rows, t
 
 ## Start here
 
-Download the [latest release](https://github.com/OmarRez2/claude-code-appearance-manager/releases/latest), verify its checksum, and extract it. Install [Node.js](https://nodejs.org/) 22 or newer. Node 24 is the tested target. Run these commands from the extracted directory.
+Download from the [latest release](https://github.com/OmarRez2/claude-code-appearance-manager/releases/latest) and compare the file with `SHA256SUMS`:
 
-```sh
-node setup.js install
-node setup.js start
-```
+| Platform | Download | Notes |
+| --- | --- | --- |
+| Windows 10/11 x64 | `…-windows-x64-setup.exe` | Per-user, no admin rights. Unsigned: SmartScreen may warn. |
+| Windows on ARM | `…-windows-arm64-setup.exe` | Experimental. |
+| macOS 13.5+ | `…-macos-arm64.dmg` / `…-macos-x64.dmg` | Not notarized: approve once in Privacy & Security. |
+| Debian/Ubuntu | `…-linux-amd64.deb` / `…-linux-arm64.deb` | `sudo apt install ./<file>` |
+| Other Linux | `…-linux-x86_64.AppImage` / `…-linux-aarch64.AppImage` | `chmod +x`, then run. |
+| Any, with Node.js 22+ | portable ZIP / tar.gz | `node setup.js install`, then `node setup.js start`. |
 
-Installation leaves Claude settings alone. To enable the status line, close the manager through **Help & support**, run `node setup.js connect` and restart Claude Code. **Connect replaces the current user status-line command** after backing it up. Apply writes the appearance and custom theme. **Activate theme** selects the applied theme. See [installation and recovery](docs/INSTALL.md) for native launchers, the optional permission hook, and rollback.
+Installers include their own Node.js. Opening the app changes nothing: a short guide explains the steps, and Claude Code settings change only when you choose **Connect** and confirm. Connect shows the exact change, backs up `settings.json` and can be undone with **Disconnect**. The status line keeps working if you update or uninstall the app. See [installation and recovery](docs/INSTALL.md), including upgrading from 1.0.x.
 
-### Windows taskbar
-
-The Windows ZIP includes a small native launcher with an embedded icon. It hosts the editor in the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/). The Desktop and Start Menu shortcuts and the running process share one [Windows application identity](https://learn.microsoft.com/en-us/windows/win32/shell/appids). Launch **Claude Code Appearance Manager** from Start and pin its own icon. A previous Edge pin still launches Edge. You can leave your normal browser pin in place.
-
-Upgrading from 1.0.0? Close the old manager, extract the new ZIP and run `node setup.js update`. Your connection, palettes, layouts and saved themes remain in place. No need to reconnect.
+![Connection page showing status, details and the optional permission hooks](docs/connection.png)
 
 ## What changes on each platform
 
@@ -29,7 +29,7 @@ Upgrading from 1.0.0? Close the old manager, extract the new ZIP and run `node s
 | --- | --- | --- | --- |
 | Status line, themes, presets, import and export | Local editor | Local editor | Local editor |
 | Font discovery | PowerShell | AppKit via osascript | fontconfig |
-| Window host | Native WinForms executable with WebView2 | open | xdg-open |
+| Window host | Native WinForms executable with WebView2 | Native WKWebView app (DMG) or browser (portable) | Default browser |
 | Terminal font, ANSI colours and profile | Windows Terminal fragment if detected with Claude | Preview and export | Preview and export |
 
 Enter a font manually when discovery is unavailable. The conversation is illustrative. Glyph width, font metrics, colour support and available session fields vary by terminal and Claude Code version. The editor runs without Claude Code. Integration needs a version supporting [custom themes](https://code.claude.com/docs/en/terminal-config) and [status lines](https://code.claude.com/docs/en/statusline).
@@ -45,16 +45,16 @@ Enter a font manually when discovery is unavailable. The conversation is illustr
 
 ## Development and verification
 
-The server uses Node built-ins. The Windows host uses .NET Framework, WinForms and the Microsoft WebView2 SDK. Source builds on Windows require PowerShell 7 and the .NET Framework compiler. Run `pwsh -File windows/build.ps1` to build the host. The script checks the SDK archive against a fixed SHA-256 digest. The Windows release ZIP includes the host and SDK notices. `server.js` handles the loopback API and adapters, `storage.js` owns file writes, `statusline.js` renders stdin and preview data, and `public/` contains the plain JavaScript editor. Regenerate icons with `node make-icon.js`.
+Node built-ins only; no npm install. See [development](docs/DEVELOPMENT.md), [architecture](docs/ARCHITECTURE.md), [decisions](docs/DECISIONS.md) and [releasing](docs/RELEASING.md).
 
 ```sh
-node --test tests/core.test.js
-python -m pip install playwright==1.64.0
-python -m playwright install chromium
+node --test tests/core.test.js tests/connection.test.js
+python -m pip install playwright==1.64.0 && python -m playwright install chromium
+python tests/browser.py
 python package.py --test
 ```
 
-Use Python 3.13 for the release tests. The matrix tests extracted archives on hosted Windows, macOS and Linux runners with temporary settings and synthetic sessions. Check the [workflow runs](https://github.com/OmarRez2/claude-code-appearance-manager/actions) for actual results. Hosted Windows runners do not certify Windows 10 or 11 desktops. Interactive Claude sessions, native terminal launch and actual taskbar pinning require separate desktop checks. The Windows host accepts `--self-test` to check its process identity and load the editor and preview without applying changes.
+GitHub Actions builds every package and tests it in temporary configurations: Windows installers are installed and uninstalled under a separate test identity, `.deb` packages are installed in clean Debian and Ubuntu containers, AppImages run in Fedora and Ubuntu containers, and DMGs are mounted and self-tested on Apple silicon and Intel runners. Check the [workflow runs](https://github.com/OmarRez2/claude-code-appearance-manager/actions) for actual results. Real desktops, SmartScreen, Gatekeeper and live Claude Code sessions need the [manual checks](docs/DESKTOP-TESTING.md).
 
 [Security review](security_best_practices_report.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [Changes](CHANGELOG.md) · [MIT license](LICENSE)
 
@@ -62,4 +62,4 @@ Independent community software. No affiliation with Anthropic.
 
 ## Publishing
 
-Update the version in `package.json` and the Windows assembly, update the changelog, and push the reviewed commit to main. Push a matching stable `vMAJOR.MINOR.PATCH` tag. GitHub Actions runs the platform checks, compares both Unix archives, validates the common files against the Windows ZIP and publishes the tested packages and SHA256SUMS. Only the tag publication job has write permission. Release files are unsigned.
+See [RELEASING.md](docs/RELEASING.md). A matching `vMAJOR.MINOR.PATCH` tag builds and tests all packages and creates a draft release with `SHA256SUMS` and an SBOM for manual review. Release files are unsigned.

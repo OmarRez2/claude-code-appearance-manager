@@ -9,6 +9,14 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 
+def shoot(page, path):
+    """Screenshot for the docs with the home folder shown as ~ so no personal path is published."""
+    home = str(Path.home())
+    page.evaluate("""home => { const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        for (let n; (n = w.nextNode());) for (const h of [home, home.replaceAll('\\\\', '/')]) n.nodeValue = n.nodeValue.split(h).join('~') }""", home)
+    page.screenshot(path=path)
+
+
 def exercise(page):
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -18,8 +26,18 @@ def exercise(page):
     click = lambda label: page.get_by_role("button", name=label, exact=True).first.click()
     expect(loc("#termBody")).to_contain_text("Opus")
     assert "#" not in page.url
+    # First launch: the guide appears once and changes nothing.
+    expect(loc("dialog.onboarding")).to_be_visible()
+    for _ in range(3):
+        click("Next")
+    loc("dialog.onboarding .ob-body").get_by_text("Pick a starting point").wait_for(state="detached")
+    page.get_by_role("button", name="Use preview mode", exact=True).or_(page.get_by_role("button", name="Finish", exact=True)).click()
+    expect(loc("dialog.onboarding")).to_have_count(0)
+    assert not (Path(root)/"settings.json").exists(), "the guide must not write Claude settings"
+    expect(loc("#editor")).to_contain_text("Status line connection")
+    click("Status line")
     if "--screenshots" in sys.argv:
-        page.screenshot(path="docs/editor.png")
+        shoot(page, "docs/editor.png")
     rows = loc(".srow")
     rows.first.locator(".handle").drag_to(rows.nth(1))
     expect(rows.first.locator(".title")).to_have_text("Meters")
@@ -72,7 +90,7 @@ def exercise(page):
     expect(loc("#termBody")).to_contain_text("Thinking OFF")
     if "--screenshots" in sys.argv:
         loc("#toasts .toast").first.wait_for(state="hidden",timeout=15000)
-        page.screenshot(path="docs/presets.png")
+        shoot(page, "docs/presets.png")
     click("Duplicate")
     loc("#dlgInput").fill("Copy")
     loc("#dlgOk").click()
@@ -91,8 +109,33 @@ def exercise(page):
     click("Undo apply")
     loc("#dlgOk").click()
     expect(loc("#themeName")).to_have_value("Ocean")
-    click("Help & support")
-    expect(loc("#editor")).to_contain_text("Installation")
+    # Connection manager: confirm, connect, verify, disconnect.
+    click("Connection")
+    expect(loc("#editor")).to_contain_text("Not connected")
+    click("Connect…")
+    expect(loc("dialog.wide")).to_contain_text("settings.json")
+    click("Back up and connect")
+    expect(loc("#toasts")).to_contain_text("Connected")
+    settings = json.loads((Path(root)/"settings.json").read_text())
+    assert "statusline.js" in settings["statusLine"]["command"]
+    assert "hooks" not in settings, "permission hooks stay off unless chosen"
+    expect(loc("#connPill")).to_have_text("Claude Code: connected")
+    if "--screenshots" in sys.argv:
+        loc("#toasts .toast").first.wait_for(state="hidden", timeout=15000)
+        shoot(page, "docs/connection.png")
+    click("Disconnect…")
+    loc("dialog.wide").get_by_role("button", name="Disconnect", exact=True).click()
+    expect(loc("#toasts")).to_contain_text("Disconnected")
+    after = Path(root)/"settings.json"
+    assert not after.exists() or "statusLine" not in json.loads(after.read_text()), "disconnect restores the original state"
+    click("Backups & recovery")
+    click("Back up now")
+    expect(loc("#toasts")).to_contain_text("Backed up")
+    click("Settings")
+    expect(loc("#editor")).to_contain_text("Check for updates once a day")
+    assert not loc('#editor input[type="checkbox"]').first.is_checked(), "update checks are off by default"
+    click("Help & diagnostics")
+    expect(loc("#editor")).to_contain_text("Diagnostics")
     page.set_viewport_size({"width": 760, "height": 900})
     assert loc("#applyBtn").is_visible()
     assert not errors, errors
@@ -100,13 +143,14 @@ def exercise(page):
 
 
 with tempfile.TemporaryDirectory() as root, sync_playwright() as pw:
-    env = dict(os.environ, CLAUDE_CONFIG_DIR=root, LOCALAPPDATA=str(Path(root)/"local"))
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=root, LOCALAPPDATA=str(Path(root)/"local"), CAM_APP_HOME=str(Path(root)/"app home"))
+    here = Path(__file__).resolve().parent.parent
     if os.name == "nt":
-        install = ["cmd.exe", "/d", "/c", "install.cmd"]
-        start = ["cmd.exe", "/d", "/c", "start.cmd"]
+        install = ["cmd.exe", "/d", "/c", str(here/"install.cmd")]
+        start = ["cmd.exe", "/d", "/c", str(here/"start.cmd")]
     else:
-        install = ["sh", "install.sh"]
-        start = ["sh", "start.sh"]
+        install = ["sh", str(here/"install.sh")]
+        start = ["sh", str(here/"start.sh")]
     subprocess.run([*install,"install"],env=env,check=True)
     child = subprocess.Popen([*start,"--no-open"],env=env,stdout=subprocess.PIPE,text=True)
     try:

@@ -13,14 +13,17 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle(Identity.Name)]
 [assembly: AssemblyProduct(Identity.Name)]
 [assembly: AssemblyCompany("OmarRez2")]
-[assembly: AssemblyVersion("1.0.1.0")]
+// AssemblyVersion comes from Version.cs, generated from package.json by build.ps1.
 
 internal sealed class Launcher : Form {
     readonly WebView2 view=new WebView2();
-    readonly Process server=new Process();
+    Process server=new Process();
     readonly string app=Directory.GetParent(Application.StartupPath).FullName;
+    // Installed copies carry distribution.json and their own runtime; portable copies run from <config>\appearance-manager-data\app.
+    readonly bool installed=File.Exists(Path.Combine(Directory.GetParent(Application.StartupPath).FullName,"distribution.json"));
     readonly System.Windows.Forms.Timer poll=new System.Windows.Forms.Timer {Interval=250};
-    bool closing, checking, started;
+    bool closing, checking, started, restarting;
+    string origin;
     readonly bool diagnostic;
     static int result;
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -44,12 +47,16 @@ internal sealed class Launcher : Form {
             bool test=args.Length==1 && args[0]=="--self-test";
             if (test) result=2;
             SetProcessDPIAware();
-            bool first;
-            using (var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\"+Identity.Id,out first)) {
-                if (!first) { signal.Set(); return result; }
-                Application.EnableVisualStyles();
-                Application.SetCompatibleTextRenderingDefault(false);
-                Application.Run(new Launcher(signal,test));
+            // Lets the installer detect a running copy (AppMutex) and ask the user to close it.
+            var id=test ? Identity.Id+".SelfTest."+Guid.NewGuid() : Identity.Id;
+            using (var running=new Mutex(false,id+".Running")) {
+                bool first;
+                using (var signal=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\"+id,out first)) {
+                    if (!first) { signal.Set(); return result; }
+                    Application.EnableVisualStyles();
+                    Application.SetCompatibleTextRenderingDefault(false);
+                    Application.Run(new Launcher(signal,test));
+                }
             }
             return result;
         } catch(Exception e) {
@@ -76,7 +83,11 @@ internal sealed class Launcher : Form {
                 if (WindowState==FormWindowState.Minimized) WindowState=FormWindowState.Normal;
                 Activate();
             }
-            if (started && server.HasExited && !closing) { closing=true; Close(); }
+            if (started && server.HasExited && !closing && !restarting) {
+                // 75: the server asked to be restarted (for example after choosing another Claude configuration folder).
+                if (installed && server.ExitCode==75) Restart();
+                else { closing=true; Close(); }
+            }
         };
         Shown+=Open;
         FormClosing+=Confirm;
@@ -87,25 +98,65 @@ internal sealed class Launcher : Form {
         };
     }
 
+    static string AppHome() {
+        var custom=Environment.GetEnvironmentVariable("CAM_APP_HOME");
+        if (!string.IsNullOrEmpty(custom) && Path.IsPathRooted(custom)) return custom;
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"ClaudeCodeAppearanceManager");
+    }
+    async Task<string> StartServer() {
+        string exe, arguments="server.js --no-open --native";
+        var bundled=Path.Combine(app,"runtime","node.exe");
+        if (installed) {
+            if (!File.Exists(bundled)) throw new Exception("The bundled Node.js runtime is missing. Reinstall the application.");
+            exe=bundled;
+            arguments+=" --restartable";
+        } else {
+            var node=Path.Combine(Directory.GetParent(app).FullName,"node-path.txt");
+            exe=File.Exists(node) ? File.ReadAllText(node).Trim() : "node.exe";
+        }
+        server=new Process();
+        server.StartInfo=new ProcessStartInfo(exe,arguments) {
+            WorkingDirectory=app,UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
+        };
+        // A portable engine serves the configuration folder it is installed in.
+        if (!installed) server.StartInfo.EnvironmentVariables["CLAUDE_CONFIG_DIR"]=Directory.GetParent(Directory.GetParent(app).FullName).FullName;
+        server.Start();
+        started=true;
+        var line=server.StandardOutput.ReadLineAsync();
+        if (await Task.WhenAny(line,Task.Delay(15000))!=line) throw new Exception("Local server startup timed out.");
+        string url=await line;
+        if (url==null || !Regex.IsMatch(url,@"^http://127\.0\.0\.1:[0-9]{1,5}/#[0-9a-f]{48}$"))
+            throw new Exception("Cannot start the local server. Close any other manager and check the Node installation.");
+        origin=new Uri(url).GetLeftPart(UriPartial.Authority);
+        return url;
+    }
+    async void Restart() {
+        restarting=true;
+        try {
+            server.Dispose();
+            string url=await StartServer();
+            view.CoreWebView2.Navigate(url);
+        } catch(Exception e) {
+            if (!IsDisposed) MessageBox.Show(this,e.Message,Identity.Name);
+            closing=true; Close();
+        } finally { restarting=false; }
+    }
+
     async void Open(object sender,EventArgs args) {
         try {
-            var node=Path.Combine(Directory.GetParent(app).FullName,"node-path.txt");
-            var exe=File.Exists(node) ? File.ReadAllText(node).Trim() : "node.exe";
-            server.StartInfo=new ProcessStartInfo(exe,"server.js --no-open --native") {
-                WorkingDirectory=app,UseShellExecute=false,CreateNoWindow=true,
-                RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true
-            };
-            server.StartInfo.EnvironmentVariables["CLAUDE_CONFIG_DIR"]=Directory.GetParent(Directory.GetParent(app).FullName).FullName;
-            server.Start();
-            started=true;
-            var line=server.StandardOutput.ReadLineAsync();
-            if (await Task.WhenAny(line,Task.Delay(15000))!=line) throw new Exception("Local server startup timed out.");
-            string url=await line;
-            if (url==null || !Regex.IsMatch(url,@"^http://127\.0\.0\.1:[0-9]{1,5}/#[0-9a-f]{48}$"))
-                throw new Exception("Cannot start the local server. Close any other manager and check the Node installation.");
-            string origin=new Uri(url).GetLeftPart(UriPartial.Authority);
-            string profile=Path.Combine(Directory.GetParent(app).FullName,"webview2");
-            var environment=await CoreWebView2Environment.CreateAsync(null,profile);
+            string url=await StartServer();
+            string profile=installed ? Path.Combine(AppHome(),"webview2") : Path.Combine(Directory.GetParent(app).FullName,"webview2");
+            CoreWebView2Environment environment;
+            try { environment=await CoreWebView2Environment.CreateAsync(null,profile); }
+            catch(WebView2RuntimeNotFoundException) {
+                if (diagnostic) throw;
+                // Ask before sending the user anywhere; nothing is downloaded or installed by this app.
+                if (MessageBox.Show(this,"The Microsoft Edge WebView2 Runtime is required to show this window and was not found.\n\nOpen Microsoft's download page in your browser?",Identity.Name,MessageBoxButtons.YesNo,MessageBoxIcon.Information)==DialogResult.Yes)
+                    Process.Start(new ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/") {UseShellExecute=true});
+                closing=true; Close();
+                return;
+            }
             await view.EnsureCoreWebView2Async(environment);
             var web=view.CoreWebView2;
             web.Settings.AreDevToolsEnabled=false;
@@ -138,7 +189,7 @@ internal sealed class Launcher : Form {
         } catch(Exception e) {
             if (IsDisposed) return;
             if (diagnostic) Console.Error.WriteLine(e.Message);
-            else MessageBox.Show(this,e.Message+"\nCheck Node.js and Microsoft WebView2 Runtime. Browser fallback: node setup.js start --no-open",Identity.Name);
+            else MessageBox.Show(this,e.Message+(installed ? "" : "\nCheck Node.js and Microsoft WebView2 Runtime. Browser fallback: node setup.js start --no-open"),Identity.Name);
             closing=true;
             Close();
         }

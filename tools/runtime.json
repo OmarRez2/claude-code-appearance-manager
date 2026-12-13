@@ -1,0 +1,15 @@
+{
+  "comment": "Pinned Node.js runtime bundled with installed builds. Hashes come from SHASUMS256.txt for this release, whose signature was verified against a release key listed in the nodejs/node README (tools/keys). Update all fields together; see docs/RELEASING.md.",
+  "version": "v24.24.0",
+  "base": "https://nodejs.org/dist/v24.24.0/",
+  "signer": "5BE8A3F6C8A5C01D106C0AD820B1A390B168D356",
+  "license": "MIT (Node.js) with third-party notices in LICENSE",
+  "targets": {
+    "win32-x64":    {"file": "node-v24.24.0-win-x64.zip",         "sha256": "97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc", "binary": "node.exe"},
+    "win32-arm64":  {"file": "node-v24.24.0-win-arm64.zip",       "sha256": "e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f", "binary": "node.exe"},
+    "darwin-arm64": {"file": "node-v24.24.0-darwin-arm64.tar.gz", "sha256": "a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14", "binary": "bin/node"},
+    "darwin-x64":   {"file": "node-v24.24.0-darwin-x64.tar.gz",   "sha256": "584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272", "binary": "bin/node"},
+    "linux-x64":    {"file": "node-v24.24.0-linux-x64.tar.xz",    "sha256": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17", "binary": "bin/node"},
+    "linux-arm64":  {"file": "node-v24.24.0-linux-arm64.tar.xz",  "sha256": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31", "binary": "bin/node"}
+  }
+}

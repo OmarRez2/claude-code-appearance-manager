@@ -9,10 +9,12 @@
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
+<a class="skip" href="#editor">Skip to content</a>
 <header class="topbar">
   <div class="brand"><img src="/icon.png" alt=""><div><b>Claude Code Appearance Manager</b><span>Status line · theme · terminal</span></div></div>
   <div class="name-field"><label for="themeName">Theme</label><input id="themeName" type="text" maxlength="60" spellcheck="false"></div>
-  <span id="statusPill" class="pill">Loading…</span>
+  <span id="statusPill" class="pill" role="status">Loading…</span>
+  <button id="connPill" class="pill as-btn" type="button">Checking Claude Code…</button>
   <div class="spacer"></div>
   <div class="btn-group">
     <button class="btn ghost" aria-label="Undo" id="undoBtn" title="Undo edit (Ctrl+Z)">↶ Undo</button>
@@ -33,14 +35,17 @@
 </header>
 <div class="layout">
   <nav class="tabs" id="tabs" aria-label="Sections"></nav>
-  <section class="editor" id="editor" aria-live="polite"></section>
+  <main class="editor" id="editor" tabindex="-1" aria-label="Section content"></main>
   <aside class="preview" id="preview">
     <div class="preview-bar">
       <span class="title">Live preview</span>
       <select id="sampleSel" class="text" aria-label="Preview data"></select>
+      <span id="previewState" class="pill" role="status"></span>
+      <span class="presets" role="group" aria-label="Preview width presets"><button type="button" class="btn small ghost" data-cols="80">80</button><button type="button" class="btn small ghost" data-cols="100">100</button><button type="button" class="btn small ghost" data-cols="120">120</button><button type="button" class="btn small ghost" data-cols="160">160</button></span>
       <span class="cols"><label for="colsRange">Width</label><input id="colsRange" type="range" min="40" max="240" value="120"><span id="colsVal" class="mono">120</span> cols</span>
       <label class="check" title="Scale the terminal to fit this panel"><span class="switch"><input id="fitBox" type="checkbox" checked><i></i></span>Fit</label>
     </div>
+    <p id="overflowNote" class="note warn" role="status" hidden></p>
     <div class="term" id="term">
       <div class="term-title"><span class="tab"><img src="/icon.png" alt=""><span id="termTab">Claude Code</span></span><span class="wctl">—▢✕</span></div>
       <div class="term-body" id="termBody"></div>
@@ -51,6 +56,7 @@
 <dialog id="dlg"><form method="dialog"><h3 id="dlgTitle"></h3><p id="dlgText"></p><input id="dlgInput" class="text" type="text" maxlength="60" style="width:100%"><div class="acts"><button class="btn" value="cancel" formnovalidate type="button" id="dlgCancel">Cancel</button><button class="btn primary" id="dlgOk" value="ok" type="submit">OK</button></div></form></dialog>
 <input type="file" id="fileInput" accept=".json,application/json" hidden>
 <div id="toasts" role="status"></div>
+<script src="/manage.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

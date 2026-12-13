@@ -20,7 +20,12 @@ try {
     foreach ($part in 'LICENSE','NOTICE') {
         Copy-Item -LiteralPath "$temp\src\$part.txt" -Destination "$out\WebView2-$part.txt" -Force
     }
-    & "$env:SystemRoot\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x86 /optimize+ /debug- /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll "/r:$out\Microsoft.Web.WebView2.Core.dll" "/r:$out\Microsoft.Web.WebView2.WinForms.dll" "/out:$out\Claude Code Appearance Manager.exe" "/win32icon:$PSScriptRoot\..\icon.ico" "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Identity.cs"
+    # The assembly version follows package.json so Explorer and installers show the release version.
+    $pkg = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '..\package.json') | ConvertFrom-Json
+    if ($pkg.version -notmatch '^\d+\.\d+\.\d+$') { throw 'package.json version must be MAJOR.MINOR.PATCH' }
+    $versionFile = Join-Path $temp 'Version.cs'
+    Set-Content -LiteralPath $versionFile -Encoding UTF8 -Value "[assembly: System.Reflection.AssemblyVersion(""$($pkg.version).0"")]`n[assembly: System.Reflection.AssemblyFileVersion(""$($pkg.version).0"")]`n[assembly: System.Reflection.AssemblyInformationalVersion(""$($pkg.version)"")]"
+    & "$env:SystemRoot\Microsoft.NET\Framework\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x86 /optimize+ /debug- /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:Microsoft.CSharp.dll "/r:$out\Microsoft.Web.WebView2.Core.dll" "/r:$out\Microsoft.Web.WebView2.WinForms.dll" "/out:$out\Claude Code Appearance Manager.exe" "/win32icon:$PSScriptRoot\..\icon.ico" "$PSScriptRoot\Launcher.cs" "$PSScriptRoot\Identity.cs" "$versionFile"
     if ($LASTEXITCODE) { throw 'Launcher build failed' }
 } finally {
     if ((Split-Path -Leaf $temp) -match '^cam-sdk-[a-f0-9-]{36}$' -and (Resolve-Path $temp).Path -eq [IO.Path]::GetFullPath($temp)) {

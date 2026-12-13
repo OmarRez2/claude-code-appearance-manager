@@ -2,6 +2,9 @@
 // Claude Code Appearance Manager — local server (Node standard library only).
 // CLI: node server.js [--no-open] [--port N] | --apply-preset <id> | --print-preview <cols>
 'use strict'
+// A Claude configuration folder chosen in the app applies before any path is resolved.
+const platform = require('./platform')
+platform.applyConfigDir()
 const http = require('http')
 const fs = require('fs')
 const path = require('path')
@@ -10,7 +13,12 @@ const { spawn, execFile } = require('child_process')
 const { THEME_TOKENS, TOKEN_NAMES, THEME_BASES, ANSI, buildPresets } = require('./presets')
 
 const {HOME,WIN,DATA,CACHE_DIR,SETTINGS,CONFIG_FILE,THEME_FILE,THEME_SLUG,FRAGMENT_FILE,outputs,
-  guard,read,writeAtomic,backup,locked,applyFiles,settingsChange,claude,wt,json} = require('./storage')
+  guard,read,writeAtomic,backup,locked,applyFiles,settingsChange,claude,wt,json,CLAUDE} = require('./storage')
+const engine = require('./engine')
+const connection = require('./connection')
+const setup = require('./setup')
+const update = require('./update')
+const DIST = platform.distribution(__dirname)
 const terminalAvailable = !!(wt && claude && FRAGMENT_FILE && !(claude.endsWith('.cmd') && /[%!&|^<>]/.test(claude)))
 const APP_DIR = __dirname
 const PUBLIC = path.join(APP_DIR, 'public')
@@ -18,7 +26,8 @@ const THEMES_DIR = path.join(DATA, 'themes')
 const HISTORY_DIR = path.join(DATA, 'history')
 const LOCK_FILE = path.join(DATA, '.server.json')
 const FONT_CACHE = path.join(DATA, 'fonts-cache.json')
-const STATUSLINE = path.join(__dirname,'statusline.js')
+const STATUSLINE = engine.RENDERER
+const BACKUPS_DIR = path.join(DATA,'backups')
 const LAST_INPUT = path.join(CACHE_DIR,'last-input.json')
 const PROFILE_GUID = '{b4526771-de5a-4ee0-9a11-0c0dec1a0de1}'
 const SCHEME_NAME = 'Claude Appearance v1'
@@ -89,7 +98,7 @@ function fragmentFor(t) {
       name: t.profileName,
       commandline: claude.endsWith('.cmd') ? 'cmd.exe /d /s /k ""' + claude + '""' : '"' + claude + '"',
       startingDirectory: t.startingDirectory,
-      icon: path.join(APP_DIR, 'icon.ico'),
+      icon: fs.existsSync(path.join(engine.APP, 'icon.ico')) ? path.join(engine.APP, 'icon.ico') : path.join(APP_DIR, 'icon.ico'),
       tabTitle: t.profileName,
       colorScheme: SCHEME_NAME,
       font: { face: t.fontFace, size: t.fontSize, weight: t.fontWeight, cellHeight: r2(t.cellHeight), cellWidth: r2(t.cellWidth) },
@@ -129,16 +138,33 @@ function applyConfig(raw, reason) {
   if (themeSetting() !== THEME_SLUG) notes.push('Choose Activate theme or select it with /theme.')
   return {ok:true,config:cfg,snapshot:id,notes}
 }
+function snapshotFiles(item) {
+  const {files} = readJson(path.join(HISTORY_DIR,item.id)) || {}
+  if (!isObj(files) || !Object.hasOwn(files,'config') || !Object.hasOwn(files,'theme') ||
+    Object.entries(files).some(([k,v])=>!Object.hasOwn(outputs,k) || !(typeof v==='string'||v===null))) throw Error('Invalid snapshot')
+  return files
+}
+function putBack(files) {
+  if (files.theme === null && themeSetting() === THEME_SLUG) require('./storage').releaseTheme()
+  applyFiles(files)
+}
 function undoLast() {
   const [item] = historyList()
   if (!item) return {ok:false,error:'Nothing to undo.'}
-  const file = path.join(HISTORY_DIR,item.id)
-  const {files} = readJson(file)
-  if (!isObj(files) || !Object.hasOwn(files,'config') || !Object.hasOwn(files,'theme') ||
-    Object.entries(files).some(([k,v])=>!Object.hasOwn(outputs,k) || !(typeof v==='string'||v===null))) throw Error('Invalid snapshot')
-  if (files.theme === null && themeSetting() === THEME_SLUG) require('./storage').releaseTheme()
-  applyFiles(files)
-  fs.unlinkSync(file)
+  putBack(snapshotFiles(item))
+  fs.unlinkSync(path.join(HISTORY_DIR,item.id))
+  return {ok:true,restored:item,config:activeConfig()}
+}
+// Return to any earlier restore point. The current files are recorded first, so this can be undone too.
+function restoreSnapshot(id) {
+  const item = historyList().find(x => x.id === id)
+  if (!item) throw Error('Unknown restore point')
+  const files = snapshotFiles(item)
+  const current = Object.fromEntries(Object.keys(files).map(k=>[k,read(outputs[k])]))
+  const at = Date.now()
+  const mark = path.join(HISTORY_DIR, at+'-'+crypto.randomUUID()+'.json')
+  writeAtomic(mark, json({at,reason:'restore point',name:activeConfig()?.name,files:current}))
+  try { putBack(files) } catch (e) { fs.unlinkSync(mark); throw e }
   return {ok:true,restored:item,config:activeConfig()}
 }
 function activeConfig() {
@@ -268,12 +294,93 @@ function state() {
     weights: WEIGHTS, cursors: CURSORS, intense: INTENSE, ansi: ANSI,
     fonts: fontList,
     themeSetting: themeSetting(), themeSlug: THEME_SLUG,
-    terminalAvailable, detected:!!claude, connected:readJson(SETTINGS)?.statusLine?.command?.includes?.('appearance-manager-data/app/statusline.js') || false,
+    terminalAvailable, detected:!!claude, connected:connection.isRenderer(readJson(SETTINGS)?.statusLine?.command),
+    app: { version: platform.VERSION, distribution: DIST?.kind || 'portable', experimental: !!DIST?.experimental, platform: process.platform, arch: process.arch, restartable: args.includes('--restartable'), engineRunning: path.resolve(APP_DIR) === path.resolve(engine.APP) },
+    prefs: (({onboarded, updateCheck, claudeConfigDir}) => ({onboarded, updateCheck, claudeConfigDir}))(platform.readPrefs()),
+    config: { dir: CLAUDE, source: platform.configSource() },
+    updateAvailable: updateState.info?.newer ? updateState.info.latest : null,
     fragmentExists: terminalAvailable && fs.existsSync(FRAGMENT_FILE),
-    paths: { config: CONFIG_FILE, theme: THEME_FILE, fragment: FRAGMENT_FILE || "Preview only", statusline: STATUSLINE, themes: THEMES_DIR, history: HISTORY_DIR },
+    paths: { config: CONFIG_FILE, theme: THEME_FILE, fragment: FRAGMENT_FILE || "Preview only", statusline: STATUSLINE, themes: THEMES_DIR, history: HISTORY_DIR, backups: BACKUPS_DIR, settings: SETTINGS, appHome: platform.APP_HOME },
     samples: Object.fromEntries(Object.entries(examples).map(([k, v]) => [k, v.label])),
     liveCols: examples.live.cols,
   }
+}
+
+
+// ───────────────────────────── backups, diagnostics and updates ─────────────────────────────
+const updateState = { info: null, progress: null, file: null, error: null, busy: false }
+function listBackups() {
+  if (!fs.existsSync(guard(BACKUPS_DIR))) return []
+  return fs.readdirSync(BACKUPS_DIR, {withFileTypes:true}).map((d) => {
+    const full = path.join(BACKUPS_DIR, d.name)
+    const st = fs.lstatSync(full)
+    if (st.isSymbolicLink()) return null
+    if (d.isDirectory() && /^manual-[\dT-]+-[a-f0-9]{8}$/.test(d.name)) return { name: d.name, kind: 'manual', at: st.mtimeMs, files: fs.readdirSync(full).length }
+    const m = /^[a-f0-9-]{36}-(.+)$/.exec(d.name)
+    return d.isFile() && m ? { name: d.name, kind: 'automatic', of: m[1], at: st.mtimeMs, size: st.size } : null
+  }).filter(Boolean).sort((a, b) => b.at - a.at).slice(0, 200)
+}
+// A manual backup: Claude settings, the restore ledger and every managed output, copied as they are now.
+function createBackup() {
+  const name = 'manual-' + new Date().toISOString().replace(/[:.]/g, '-').replace('Z', '') + '-' + crypto.randomBytes(4).toString('hex')
+  const dir = path.join(BACKUPS_DIR, name)
+  const sources = { 'settings.json': SETTINGS, 'restore.json': path.join(DATA, 'restore.json'), ...Object.fromEntries(Object.entries(outputs).map(([k, f]) => [k + '-' + path.basename(f), f])) }
+  let copied = 0
+  for (const [as, file] of Object.entries(sources)) {
+    const value = read(file)
+    if (value === null) continue
+    writeAtomic(path.join(dir, as), value)
+    copied++
+  }
+  if (!copied) throw Error('There is nothing to back up yet.')
+  return { ok: true, name, copied }
+}
+function reveal(what) {
+  const dirs = { backups: BACKUPS_DIR, data: DATA, appHome: platform.APP_HOME, updates: update.UPDATES }
+  const dir = dirs[what]
+  if (!dir) throw Error('Unknown folder')
+  fs.mkdirSync(guard(dir), { recursive: true, mode: 0o700 })
+  const [cmd, a] = WIN ? ['explorer.exe', [dir]] : process.platform === 'darwin' ? ['open', [dir]] : ['xdg-open', [dir]]
+  const child = spawn(cmd, a, { detached: true, stdio: 'ignore', windowsHide: false })
+  child.on('error', () => {})
+  child.unref()
+  return { ok: true }
+}
+// Fixed destinations only: the page can never ask the server to open an arbitrary address.
+const LINKS = {
+  'install-claude': 'https://docs.anthropic.com/en/docs/claude-code/setup',
+  'statusline-docs': 'https://docs.anthropic.com/en/docs/claude-code/statusline',
+  releases: update.RELEASES,
+  issues: 'https://github.com/OmarRez2/claude-code-appearance-manager/issues',
+  webview2: 'https://developer.microsoft.com/microsoft-edge/webview2/',
+}
+function openLink(which) {
+  const url = LINKS[which]
+  if (!url) throw Error('Unknown link')
+  const [cmd, a] = WIN ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]
+  const child = spawn(cmd, a, { detached: true, stdio: 'ignore', windowsHide: true })
+  child.on('error', () => {})
+  child.unref()
+  return { ok: true, url }
+}
+// A report safe to paste into an issue: no settings content, tokens, session data or home folder name.
+async function diagnostics() {
+  const s = await connection.status({ version: true, deep: true, sanitize: true })
+  const prev = engine.state(engine.PREVIOUS)
+  const lines = [
+    '## Claude Code Appearance Manager diagnostics',
+    `- App: ${s.app.version} (${s.app.distribution}${s.app.experimental ? ', experimental' : ''}) on ${s.app.platform}/${s.app.arch}, Node ${s.app.node}`,
+    `- Bundled runtime: ${s.bundledRuntime ? s.bundledRuntime.version : 'none (portable copy uses the system Node.js)'}`,
+    `- Claude Code: ${s.claude.installed ? 'found' + (s.claude.version ? ' ' + s.claude.version : '') : 'not found'}`,
+    `- Configuration folder: ${s.config.dir} (${s.config.source}${s.config.exists ? '' : ', missing'}), settings: ${s.config.settings}`,
+    `- Connection: ${s.health}; status line: ${s.statusLine.state}${s.statusLine.style ? ' (' + s.statusLine.style + ')' : ''}${s.statusLine.program ? ', program ' + s.statusLine.program : ''}`,
+    `- Runtime: ${s.runtime ? `${s.runtime.kind}, ${s.runtime.exists ? 'present' : 'missing'}${s.runtime.version ? ', ' + s.runtime.version : ''}${s.runtime.verified === false ? ', integrity check failed' : ''}` : 'not in use'}`,
+    `- Engine: ${s.engine.state}${s.engine.version ? ' ' + s.engine.version : ''}; previous build: ${prev.state}${prev.version ? ' ' + prev.version : ''}`,
+    `- Permission hooks: ${s.hooks.permission ? 'enabled' : 'off'}; tracked fields: ${s.ledger.managed.join(', ') || 'none'}; conflicts: ${s.ledger.conflicts.join(', ') || 'none'}`,
+    `- Windows Terminal profile: ${terminalAvailable ? 'available' : 'preview only'}`,
+    ...(s.issues.length ? ['', '### Findings', ...s.issues.map((i) => `- [${i.level}] ${i.message}`)] : []),
+  ]
+  return { ok: true, text: lines.join('\n') + '\n', status: s }
 }
 
 // ───────────────────────────── single-command modes (setup and tests) ─────────────────────────────
@@ -316,7 +423,7 @@ function readBody(req) {
     req.on('error', reject)
   })
 }
-const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/icon.png': ['icon.png', 'image/png'] }
+const STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.css': ['app.css', 'text/css; charset=utf-8'], '/app.js': ['app.js', 'text/javascript; charset=utf-8'], '/manage.js': ['manage.js', 'text/javascript; charset=utf-8'], '/icon.png': ['icon.png', 'image/png'] }
 
 async function handle(req, res) {
   const host = req.headers.host || ''
@@ -357,6 +464,82 @@ async function handle(req, res) {
         p.unref()
         return send(res, 200, { ok: true })
       }
+      case 'GET /api/connection': return send(res, 200, { ok: true, ...(await connection.status({ version: url.searchParams.get('version') === '1', deep: url.searchParams.get('deep') === '1' })) })
+      case 'POST /api/connection/plan': { const b = await readBody(req); return send(res, 200, { ok: true, plan: setup.planConnect({ permissions: b.permissions === true }) }) }
+      case 'POST /api/connection/connect': {
+        const b = await readBody(req)
+        if (b.confirm !== true) return send(res, 400, { ok: false, error: 'Confirmation required' })
+        const r = locked(() => setup.connect({ permissions: b.permissions === true, replace: b.replace === true }))
+        return send(res, 200, { ...r, connection: await connection.status({ deep: true }), state: state() })
+      }
+      case 'POST /api/connection/repair': {
+        const b = await readBody(req)
+        if (b.confirm !== true) return send(res, 400, { ok: false, error: 'Confirmation required' })
+        const r = locked(() => setup.repair())
+        return send(res, 200, { ...r, connection: await connection.status({ deep: true }), state: state() })
+      }
+      case 'POST /api/connection/disconnect': {
+        const b = await readBody(req)
+        if (b.confirm !== true) return send(res, 400, { ok: false, error: 'Confirmation required' })
+        const r = locked(() => setup.disconnect({ forget: b.forget === true }))
+        return send(res, 200, { ...r, connection: await connection.status({}), state: state() })
+      }
+      case 'POST /api/restore-all': {
+        const b = await readBody(req)
+        if (b.confirm !== true) return send(res, 400, { ok: false, error: 'Confirmation required' })
+        locked(() => setup.restoreAll('restore'))
+        return send(res, 200, { ok: true, connection: await connection.status({}), state: state() })
+      }
+      case 'POST /api/engine/rollback': {
+        const b = await readBody(req)
+        if (b.confirm !== true) return send(res, 400, { ok: false, error: 'Confirmation required' })
+        if (path.resolve(APP_DIR) === path.resolve(engine.APP)) return send(res, 409, { ok: false, error: 'This window runs from the engine itself. Use node setup.js rollback with the manager closed.' })
+        locked(() => setup.rollback())
+        return send(res, 200, { ok: true, connection: await connection.status({}), state: state() })
+      }
+      case 'GET /api/diagnostics': return send(res, 200, await diagnostics())
+      case 'POST /api/prefs': {
+        const b = await readBody(req)
+        const patch = {}
+        for (const k of ['onboarded', 'updateCheck']) if (typeof b[k] === 'boolean') patch[k] = b[k]
+        platform.writePrefs(patch)
+        return send(res, 200, { ok: true, state: state() })
+      }
+      case 'POST /api/config-dir': {
+        const b = await readBody(req)
+        const dir = b.dir === null ? null : typeof b.dir === 'string' ? b.dir.trim() : undefined
+        if (dir !== null && (!dir || dir.length > 1000 || !path.isAbsolute(dir) || /[\x00-\x1f]/.test(dir))) return send(res, 400, { ok: false, error: 'Enter an absolute folder path.' })
+        if (dir !== null && !fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) return send(res, 400, { ok: false, error: 'That folder does not exist.' })
+        platform.writePrefs({ claudeConfigDir: dir })
+        return send(res, 200, { ok: true, restartRequired: path.resolve(dir || path.join(HOME, '.claude')) !== path.resolve(CLAUDE), restartable: args.includes('--restartable') })
+      }
+      case 'POST /api/restart':
+        if (!args.includes('--restartable')) return send(res, 200, { ok: false, error: 'Close the manager and open it again to use the new folder.' })
+        send(res, 200, { ok: true })
+        return setTimeout(() => shutdown(platform.RESTART_CODE), 150)
+      case 'GET /api/backups': return send(res, 200, { ok: true, backups: listBackups(), history: historyList(), engine: engine.state(), previous: engine.state(engine.PREVIOUS) })
+      case 'POST /api/backups/create': return send(res, 200, locked(() => createBackup()))
+      case 'POST /api/history/restore': { const b = await readBody(req); const r = locked(() => restoreSnapshot(String(b.id || ''))); return send(res, 200, { ...r, state: state() }) }
+      case 'POST /api/open-link': { const b = await readBody(req); return send(res, 200, openLink(String(b.which || ''))) }
+      case 'POST /api/reveal': { const b = await readBody(req); return send(res, 200, reveal(String(b.what || ''))) }
+      case 'POST /api/update/check': updateState.error = null; updateState.info = await update.check(); return send(res, 200, { ok: true, ...updateState.info })
+      case 'POST /api/update/download': {
+        if (updateState.busy) return send(res, 409, { ok: false, error: 'A download is already running.' })
+        if (!updateState.info?.newer) return send(res, 400, { ok: false, error: 'Check for updates first.' })
+        Object.assign(updateState, { busy: true, error: null, file: null, progress: { received: 0, total: updateState.info.asset?.size || 0 } })
+        update.download(updateState.info, (p) => { updateState.progress = p }).then((f) => { updateState.file = f })
+          .catch((e) => { updateState.error = e.message }).finally(() => { updateState.busy = false })
+        return send(res, 200, { ok: true })
+      }
+      case 'GET /api/update/progress': return send(res, 200, { ok: true, busy: updateState.busy, progress: updateState.progress, file: updateState.file && path.basename(updateState.file), error: updateState.error })
+      case 'POST /api/update/open': {
+        const b = await readBody(req)
+        if (b.confirm !== true || !updateState.file) return send(res, 400, { ok: false, error: 'Download and confirm first.' })
+        const r = update.open(updateState.file)
+        send(res, 200, { ok: true, ...r })
+        if (r.quit) setTimeout(shutdown, 600)
+        return
+      }
       case 'POST /api/quit': send(res, 200, { ok: true }); return setTimeout(shutdown, 150)
       default: return send(res, 404, { error: 'Unknown endpoint' })
     }
@@ -365,9 +548,9 @@ async function handle(req, res) {
   }
 }
 
-function shutdown() {
+function shutdown(code = 0) {
   try { const l = readJson(LOCK_FILE); if (l && l.pid === process.pid) fs.rmSync(LOCK_FILE) } catch { /* ignore */ }
-  process.exit(0)
+  process.exit(typeof code === 'number' ? code : 0)
 }
 function openWindow(port,token) {
   const url = 'http://127.0.0.1:'+port+'/#'+token
@@ -381,7 +564,7 @@ function openWindow(port,token) {
 async function main() {
   if (WIN && !args.includes('--no-open')) {
     const exe = path.join(APP_DIR,'native','Claude Code Appearance Manager.exe')
-    if (!fs.existsSync(exe) || !fs.existsSync(path.join(APP_DIR,'.managed'))) {
+    if (!fs.existsSync(exe) || !(DIST || fs.existsSync(path.join(APP_DIR,'.managed')))) {
       console.error('Run node setup.js install and node setup.js start, or use --no-open.')
       process.exitCode = 1
       return
@@ -391,7 +574,7 @@ async function main() {
     host.unref()
     return
   }
-  const native = WIN && args.includes('--native')
+  const native = args.includes('--native')
   fs.mkdirSync(guard(DATA), { recursive: true,mode:0o700 })
   // single instance: an existing healthy server just gets a new window
   const lock = readJson(LOCK_FILE)
@@ -411,6 +594,9 @@ async function main() {
     port = server.address().port
     writeAtomic(LOCK_FILE, JSON.stringify({ pid: process.pid, port, token: TOKEN, started }))
     openWindow(port,TOKEN)
+    // Opt-in daily update check. Off by default; never downloads anything.
+    const prefs = platform.readPrefs()
+    if (prefs.updateCheck && !(prefs.lastUpdateCheck > Date.now() - 86400000)) update.check().then((i) => { updateState.info = i }).catch(() => {})
   })
   // The native host owns the pipe. EOF also covers an unexpected host exit.
   if (native) {

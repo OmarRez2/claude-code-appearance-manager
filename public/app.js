@@ -23,7 +23,7 @@ let cfg = null // configuration being edited
 let appliedJSON = ''
 let savedId = null // saved theme currently being edited
 let undoStack = [], redoStack = []
-let tab = 'statusline'
+let tab = 'overview'
 let selChip = null // { row, id }
 let previewCols = 120, sample = 'live'
 let dragging = null
@@ -189,20 +189,26 @@ const tok = (k) => cfg.theme.overrides[k] || baseOf()[k] || (cfg.theme.base.star
 
 // ───────────────────────── tabs ─────────────────────────
 const TABS = [
+  ['overview', 'Overview', '#e7e8ed'],
+  ['#', 'Design'],
   ['statusline', 'Status line', '#b3ed35'], ['meters', 'Meters & bars', '#bfa3ff'], ['colors', 'Status colours', '#ee76d6'],
-  ['theme', 'Claude Code theme', '#56d6ee'], ['terminal', 'Terminal & font', '#f6c65e'], ['-'],
-  ['themes', 'Themes & presets', '#ff9e40'], ['help', 'Help & support', '#868a96'],
+  ['theme', 'Claude Code theme', '#56d6ee'], ['terminal', 'Terminal & font', '#f6c65e'], ['themes', 'Themes & presets', '#ff9e40'],
+  ['#', 'Manage'],
+  ['connection', 'Connection', '#7fd4a8'], ['backups', 'Backups & recovery', '#a3b6ff'], ['settings', 'Settings', '#c0c4cf'], ['help', 'Help & diagnostics', '#868a96'],
 ]
 function renderTabs() {
   const nav = $('tabs')
-  nav.replaceChildren(...TABS.map(([id, name, c]) => id === '-' ? h('div', { class: 'sep' })
-    : h('button', { class: tab === id ? 'active' : '', onclick: () => { tab = id; renderTabs(); renderEditor() }, 'aria-current': tab === id ? 'page' : null }, h('span', { class: 'dot', style: { background: c } }), name)),
+  nav.replaceChildren(...TABS.map(([id, name, c]) => id === '#' ? h('div', { class: 'group', role: 'presentation' }, name)
+    : h('button', { type: 'button', class: tab === id ? 'active' : '', onclick: () => go(id), 'aria-current': tab === id ? 'page' : null }, h('span', { class: 'dot', style: { background: c }, 'aria-hidden': 'true' }), name,
+      id === 'connection' && CONN && !['connected', 'not-connected', 'third-party'].includes(CONN.health) ? h('span', { class: 'nav-alert', title: 'Needs attention' }, '!') : null,
+      id === 'settings' && S?.updateAvailable ? h('span', { class: 'nav-alert info', title: 'Update available' }, '•') : null)),
   h('div', { class: 'foot' }, 'Ctrl+Z undo · Ctrl+S save · Ctrl+Enter apply'))
 }
 function renderEditor() {
   const ed = $('editor')
   const scroll = ed.scrollTop
-  const pane = { statusline: paneStatusline, meters: paneMeters, colors: paneColors, theme: paneTheme, terminal: paneTerminal, themes: paneThemes, help: paneHelp }[tab]
+  const pane = { overview: paneOverview, statusline: paneStatusline, meters: paneMeters, colors: paneColors, theme: paneTheme, terminal: paneTerminal, themes: paneThemes,
+    connection: paneConnection, backups: paneBackups, settings: paneSettings, help: paneHelp }[tab] || paneOverview
   ed.replaceChildren(...pane())
   ed.scrollTop = scroll
 }
@@ -529,9 +535,10 @@ async function removeTheme(t) {
 function paneHelp() {
   const row = (what, how, cls, note) => h('tr', {}, h('td', {}, what), h('td', { class: cls }, how), h('td', {}, note))
   return [
-    h('h2', {}, 'Help and what can be customised'),
-    h('p', { class: 'lead' }, 'Everything here uses Claude Code’s documented options (status line command, custom theme file) and a separate Windows Terminal profile. Claude Code itself is never modified.'),
-    card('Installation', null, h('p',{},S.detected ? 'Claude Code detected.' : 'Claude Code was not found. You can still preview and export.'),h('p',{}, S.connected ? 'Status line connected.' : 'Run node setup.js connect from the release folder to enable the status line.')),
+    h('h2', {}, 'Help & diagnostics'),
+    h('p', { class: 'lead' }, 'Everything here uses Claude Code’s documented options (status line command, custom theme file) and a separate Windows Terminal profile. Claude Code itself is never modified. This project is not affiliated with Anthropic.'),
+    card('Diagnostics', null, h('p', {}, 'Copy a short report to include in a bug report. It lists versions, connection state and detected problems, with your home folder shortened to ~. It never includes settings contents, tokens or conversation data.'),
+      h('div', { class: 'row-inline' }, btn('Copy diagnostics', copyDiagnostics, { cls: 'primary' }), btn('Connection details', () => go('connection'), { cls: 'ghost' }), link('issues', 'Report a problem'))),
     card('Support', null, h('table', { class: 'support' },
       h('tr', {}, h('th', {}, 'Area'), h('th', {}, 'Status'), h('th', {}, 'How / limits')),
       row('Status line layout, components, colours, bars', 'Full', 'yes', 'statusline.js reads ~/.claude/appearance-manager-data/config.json on every refresh.'),
@@ -544,7 +551,7 @@ function paneHelp() {
       row('Font family, size, weight, line height, letter spacing', 'Via terminal', 'part', 'Terminal-level: set in the separate “Claude Code” Windows Terminal profile. VS Code or other terminals keep their own fonts.'),
       row('Background colour and ANSI palette', 'Via terminal', 'part', 'Same Windows Terminal profile and colour scheme.'))),
     card('Files', null,
-      ...Object.entries({ 'Appearance (status line)': S.paths.config, 'Claude Code theme': S.paths.theme, 'Windows Terminal profile': S.paths.fragment, 'Status line script': S.paths.statusline, 'My themes': S.paths.themes, 'Apply history (undo)': S.paths.history })
+      ...Object.entries({ 'Appearance (status line)': S.paths.config, 'Claude Code theme': S.paths.theme, 'Windows Terminal profile': S.paths.fragment, 'Status line script': S.paths.statusline, 'Claude Code settings': S.paths.settings, 'My themes': S.paths.themes, 'Apply history (undo)': S.paths.history, 'Backups': S.paths.backups })
         .map(([k, v]) => h('div', { style: { marginBottom: '6px' } }, h('div', {}, k), h('div', { class: 'path' }, v)))),
     card('Shortcuts', null, h('p', { class: 'empty-note' }, 'Ctrl+Z / Ctrl+Y undo and redo edits · Ctrl+S save · Ctrl+Enter apply · drag chips to arrange the status line.'),
       btn('Close the manager', async () => { try { await api('/api/quit', {}) } catch { /* closing */ } window.close() })),
@@ -600,6 +607,11 @@ async function renderPreview() {
   $('term').style.background = sc.background
   $('termTab').textContent = t.profileName
   body.replaceChildren(conversation(), ansiNodes(res.ansi), modeLine())
+  // Overflow: the renderer fits its rows to the width Claude Code reports; flag any row that still exceeds it.
+  const plain = res.ansi.replace(/\x1b\[[0-9;]*m/g, '').split('\n')
+  const wide = plain.map((l, i) => [i + 1, [...l].length]).filter(([, n]) => n > previewCols)
+  $('overflowNote').textContent = wide.length ? `Row ${wide.map(([i]) => i).join(', ')} is wider than ${previewCols} columns and will be cut off.` : ''
+  $('overflowNote').hidden = !wide.length
   fitPreview()
 }
 function fitPreview() {
@@ -641,6 +653,9 @@ function updateStatus() {
   const p = $('statusPill')
   p.textContent = dirty ? 'Not applied' : 'Applied'
   p.className = `pill ${dirty ? 'warn' : 'ok'}`
+  p.title = dirty ? 'The preview shows edits that Claude Code does not use yet. Press Apply.' : 'The preview matches what Claude Code uses.'
+  const ps = $('previewState')
+  if (ps) { ps.textContent = dirty ? 'Preview: unapplied edits' : 'Preview: applied appearance'; ps.className = `pill ${dirty ? 'warn' : 'ok'}` }
   $('undoBtn').disabled = !undoStack.length
   $('redoBtn').disabled = !redoStack.length
   $('undoApplyBtn').disabled = !(S && S.history.length)
@@ -652,7 +667,8 @@ async function applyNow() {
     cfg = clone(r.config); appliedJSON = JSON.stringify(r.config)
     $('themeName').value = cfg.name
     updateStatus(); renderEditor(); schedulePreview()
-    toast('Appearance written. See Help & support for connection status.')
+    toast(CONN && CONN.statusLine.state === 'managed' ? 'Appearance applied. Claude Code picks it up on its next refresh.' : 'Appearance files written. Connect Claude Code (Connection) to use the status line.')
+    if (tab === 'overview') renderEditor()
     for (const n of r.notes || []) toast(n, 'warn')
   } catch (e) { toast(`Apply failed: ${e.message}`, 'err') }
 }
@@ -683,7 +699,23 @@ async function saveAs() {
   cfg.name = name; $('themeName').value = name
   try { const r = await api('/api/themes/save', { config: cfg }); S = r.state; savedId = r.id; updateStatus(); toast(`Saved “${name}”.`); if (tab === 'themes') renderEditor() } catch (e) { toast(e.message, 'err') }
 }
-function exportConfig(c = cfg) {
+// Exports are meant to be shared: warn when text fields look like they contain personal paths or names.
+function personalHints(c) {
+  const hits = new Set()
+  const walk = (v, key) => {
+    if (typeof v === 'string') {
+      if (/[A-Za-z]:[\\/]|\\\\|(^|[\s"'])\/(Users|home|root|mnt|Volumes)\//.test(v) || /~[\\/]/.test(v)) hits.add(`${key}: “${v.slice(0, 60)}”`)
+    } else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, k)
+  }
+  walk(c, 'config')
+  return [...hits]
+}
+async function exportConfig(c = cfg) {
+  const hints = personalHints(c)
+  if (hints.length) {
+    const ok = await confirmBox({ title: 'Export includes personal paths', body: [h('p', {}, 'These fields look like folder paths from this computer. Anyone you share the file with will see them:'), h('ul', { class: 'issues' }, ...hints.slice(0, 8).map((x) => h('li', {}, h('code', {}, x)))), h('p', { class: 'note' }, 'Edit those fields first if you do not want to share them.')], ok: 'Export anyway' })
+    if (!ok) return
+  }
   const blob = new Blob([JSON.stringify({ format: 'claude-code-appearance', ...c }, null, 2)], { type: 'application/json' })
   const a = h('a', { href: URL.createObjectURL(blob), download: `${(c.name || 'theme').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.claude-appearance.json` })
   document.body.append(a); a.click(); a.remove()
@@ -727,6 +759,7 @@ async function start() {
   $('sampleSel').onchange = (e) => { sample = e.target.value; schedulePreview() }
   $('colsRange').oninput = (e) => { previewCols = +e.target.value; $('colsVal').textContent = previewCols; schedulePreview() }
   $('fitBox').onchange = fitPreview
+  for (const b of document.querySelectorAll('[data-cols]')) b.onclick = () => { previewCols = +b.dataset.cols; $('colsRange').value = previewCols; $('colsVal').textContent = previewCols; schedulePreview() }
   window.addEventListener('resize', () => { clearTimeout(window.__fitT); window.__fitT = setTimeout(fitPreview, 120) })
   document.addEventListener('keydown', (e) => {
     if ($('dlg').open || !(e.ctrlKey || e.metaKey)) return
@@ -736,6 +769,8 @@ async function start() {
     else if (e.key === 's') { e.preventDefault(); save() }
     else if (e.key === 'Enter') { e.preventDefault(); applyNow() }
   })
+  $('connPill').onclick = () => go('connection')
+  refreshConnection({ version: false }).then(() => { renderTabs(); if (tab === 'overview') renderEditor(); onboarding() })
   setInterval(() => api('/api/ping', {}).then((r) => {
     if (sample==='live' && r.timestamp !== S.timestamp) { S.timestamp=r.timestamp; schedulePreview() }
     if (r.fonts !== null && !S.fonts) api('/api/fonts').then((f) => { S.fonts = f.fonts; if (tab === 'terminal') renderEditor() }).catch(() => {})

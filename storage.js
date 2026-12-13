@@ -113,6 +113,26 @@ function releaseTheme() {
   backup(SETTINGS)
   transaction([[ledger,json(book)],[SETTINGS,json(settings)]])
 }
+// Restore selected settings fields to their recorded originals (used by Disconnect). Fields edited outside the
+// manager are reported, never overwritten. With forget, the manager stops tracking them and leaves them as they are.
+function restoreFields(keys, {forget = false} = {}) {
+  const book = object(read(ledger))
+  const entries = keys.filter(k => book.fields?.[k])
+  if (!entries.length) return {restored:[], conflicts:[]}
+  const src = read(SETTINGS)
+  const settings = object(src)
+  const conflicts = entries.filter(k => json(settings[k]) !== json(book.fields[k].value))
+  if (conflicts.length && !forget) throw Object.assign(Error('External change in ' + conflicts.join(', ') + '. Review before disconnecting.'), {code:'conflict', conflicts})
+  if (!forget) for (const k of entries) settings[k] = book.fields[k].original
+  for (const k of entries) delete book.fields[k]
+  if (!Object.keys(book.fields).length) delete book.fields
+  if (forget) { transaction([[ledger,json(book)]]); return {restored:[], forgotten:entries, conflicts} }
+  if (src !== read(SETTINGS)) throw Error('Settings changed')
+  backup(SETTINGS)
+  const empty = book.createdSettings && !Object.values(settings).some(v=>v!==undefined)
+  transaction([[ledger,json(book)],[SETTINGS,empty ? null : json(settings)]])
+  return {restored:entries, conflicts:[]}
+}
 function restore() {
   const book = object(read(ledger))
   const changes = []
@@ -137,7 +157,10 @@ function restore() {
   transaction([...changes,[ledger,null]])
 }
 function find(name) {
-  const dirs = [path.join(HOME,'.local','bin'), ...(process.env.PATH || '').split(path.delimiter)]
+  // Desktop launches often start with a minimal PATH, so include the usual install locations.
+  const extra = WIN ? [path.join(HOME,'.local','bin'), process.env.APPDATA && path.join(process.env.APPDATA,'npm')]
+    : [path.join(HOME,'.local','bin'), path.join(HOME,'.claude','local'), '/opt/homebrew/bin', '/usr/local/bin', path.join(HOME,'.npm-global','bin'), '/usr/bin']
+  const dirs = [...(process.env.PATH || '').split(path.delimiter), ...extra.filter(Boolean)]
   for (const dir of dirs.filter(path.isAbsolute)) {
     const file = path.join(dir,name)
     try {
@@ -152,4 +175,4 @@ function find(name) {
 const claude = find(WIN ? 'claude.exe' : 'claude') || (WIN && find('claude.cmd'))
 const wt = WIN && find('wt.exe')
 module.exports = {HOME,WIN,CLAUDE,DATA,CACHE_DIR,SETTINGS,CONFIG_FILE,THEME_FILE,THEME_SLUG,FRAGMENT_FILE,outputs,
-  guard,read,writeAtomic,backup,transaction,locked,object,applyFiles,settingsChange,restore,releaseTheme,find,claude,wt,json}
+  guard,read,writeAtomic,backup,transaction,locked,object,applyFiles,settingsChange,restore,restoreFields,releaseTheme,find,claude,wt,json,ledger}

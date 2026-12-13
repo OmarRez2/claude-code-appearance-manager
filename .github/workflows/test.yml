@@ -1,12 +1,16 @@
 name: Release checks
 on:
   push:
-    branches: [main]
+    branches: [main, feat/desktop-distribution]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 jobs:
   verify:
     strategy:
@@ -14,7 +18,7 @@ jobs:
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -28,9 +32,9 @@ jobs:
           python-version: "3.13"
       - run: python -m pip install playwright==1.64.0
       - run: python -m playwright install chromium
-      - name: Verify release contents and test extracted package
+      - name: Verify portable release contents and test the extracted package
         run: python package.py --test
-      - name: Retain the tested platform archive
+      - name: Retain the tested portable archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: package-${{ runner.os }}
@@ -38,11 +42,164 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  publish:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: windows-latest, experimental: false }
+          - { arch: arm64, runner: windows-11-arm, experimental: true }
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.experimental }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - name: Install pinned Inno Setup (per-user, portable)
+        shell: pwsh
+        run: |
+          $exe = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -UseBasicParsing https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $exe
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash -ne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') { throw 'Inno Setup digest mismatch' }
+          if ((Get-AuthenticodeSignature $exe).Status -ne 'Valid') { throw 'Inno Setup signature invalid' }
+          Start-Process $exe -Wait -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/CURRENTUSER','/PORTABLE=1','/NOICONS',"/DIR=$env:RUNNER_TEMP\inno"
+          "ISCC=$env:RUNNER_TEMP\inno\ISCC.exe" >> $env:GITHUB_ENV
+      - name: Build and test the installer in an isolated test identity
+        run: |
+          $env:PATH += ";C:\Program Files\Git\usr\bin"
+          python tools/build.py windows-installer --target win32-${{ matrix.arch }} --test-identity --iscc "$env:ISCC" --require-signature
+          python tests/installer_windows.py dist/claude-code-appearance-manager-$((node -p "require('./package.json').version"))-windows-${{ matrix.arch }}-setup-test.exe
+      - name: Build the release installer
+        run: |
+          $env:PATH += ";C:\Program Files\Git\usr\bin"
+          python tools/build.py windows-installer --target win32-${{ matrix.arch }} --iscc "$env:ISCC" --require-signature
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: installer-windows-${{ matrix.arch }}
+          path: dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, runner: ubuntu-24.04, deb: amd64, appimage: x86_64 }
+          - { arch: arm64, runner: ubuntu-24.04-arm, deb: arm64, appimage: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build .deb and AppImage
+        env:
+          REQUIRE_SIGNATURE: "1"
+        run: |
+          python3 tools/build.py deb --target linux-${{ matrix.arch }} --require-signature
+          installer/linux/build-appimage.sh ${{ matrix.arch }}
+      - name: Test the .deb in clean containers (install, connect, render, disconnect, remove)
+        run: |
+          for image in debian:12 ubuntu:22.04 ubuntu:24.04; do
+            docker run --rm -v "$PWD:/src:ro" "$image" sh -ec '
+              apt-get update -qq && apt-get install -y -qq /src/dist/*-linux-${{ matrix.deb }}.deb >/dev/null
+              export CLAUDE_CONFIG_DIR="/tmp/claude config" HOME=/tmp/home; mkdir -p "$CLAUDE_CONFIG_DIR" "$HOME"
+              echo "{\"model\":\"opus\"}" > "$CLAUDE_CONFIG_DIR/settings.json"
+              app=/opt/claude-code-appearance-manager
+              $app/runtime/bin/node $app/setup.js connect
+              cmd=$($app/runtime/bin/node -p "require(process.env.CLAUDE_CONFIG_DIR+\"/settings.json\").statusLine.command")
+              echo "{\"model\":{\"display_name\":\"Opus\"}}" | sh -c "$cmd" | grep -q Opus
+              $app/runtime/bin/node $app/setup.js status --json | grep -q "\"health\": \"connected\""
+              apt-get remove -y -qq claude-code-appearance-manager >/dev/null
+              echo "{\"model\":{\"display_name\":\"Opus\"}}" | sh -c "$cmd" | grep -q Opus  # survives removal
+              "$HOME/.local/share/claude-code-appearance-manager/runtime/"node24-*/bin/node "$CLAUDE_CONFIG_DIR/appearance-manager-data/app/setup.js" disconnect
+              "$HOME/.local/share/claude-code-appearance-manager/runtime/"node24-*/bin/node -e "require(\"node:assert/strict\").deepEqual(require(process.env.CLAUDE_CONFIG_DIR+\"/settings.json\"), {model:\"opus\"})"
+              echo "$0 ok"' "$image"
+          done
+      - name: Test the AppImage (extract-and-run; FUSE mounting is not available on hosted runners)
+        run: |
+          for image in fedora:41 ubuntu:22.04; do
+            docker run --rm -v "$PWD:/src:ro" "$image" sh -ec '
+              cp /src/dist/*-linux-${{ matrix.appimage }}.AppImage /tmp/app.AppImage
+              export APPIMAGE_EXTRACT_AND_RUN=1 CLAUDE_CONFIG_DIR=/tmp/cfg HOME=/tmp/home; mkdir -p /tmp/cfg /tmp/home
+              (/tmp/app.AppImage --no-open > /tmp/url & ); for i in $(seq 60); do [ -s /tmp/url ] && break; sleep 0.5; done
+              grep -Eq "^http://127\.0\.0\.1:[0-9]+/#[0-9a-f]{48}$" /tmp/url
+              echo "$0 ok"' "$image"
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: packages-linux-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-15 }
+          - { arch: x64, runner: macos-15-intel }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build app and DMG (ad-hoc signed, not notarized)
+        run: installer/macos/build.sh ${{ matrix.arch }}
+      - name: Test the mounted DMG in isolation
+        run: |
+          dmg=$(ls dist/*-macos-${{ matrix.arch }}.dmg)
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          app="$mnt/Claude Code Appearance Manager.app"
+          codesign --verify --strict --verbose=2 "$app"
+          echo "Gatekeeper assessment (expected to reject an un-notarized app):"; spctl --assess --type execute -vv "$app" || true
+          export CLAUDE_CONFIG_DIR="$(mktemp -d)/claude config" CAM_APP_HOME="$(mktemp -d)/app home"; mkdir -p "$CLAUDE_CONFIG_DIR"
+          res="$app/Contents/Resources/app"
+          "$res/runtime/bin/node" "$res/setup.js" connect
+          cmd=$("$res/runtime/bin/node" -p 'require(process.env.CLAUDE_CONFIG_DIR+"/settings.json").statusLine.command')
+          hdiutil detach "$mnt"   # the status line must not depend on the mounted image
+          echo '{"model":{"display_name":"Opus"}}' | sh -c "$cmd" | grep -q Opus
+          echo '{"model":{"display_name":"Opus"}}' | zsh -c "$cmd" | grep -q Opus
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg"
+          "$app/Contents/MacOS/Claude Code Appearance Manager" --self-test
+          "$res/runtime/bin/node" "$res/setup.js" disconnect
+          hdiutil detach "$mnt"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: packages-macos-${{ matrix.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  draft-release:
+    # Tags only. Creates a DRAFT release for manual review; publishing stays a manual step.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: verify
+    needs: [verify, windows, linux, macos]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    environment: release
+    timeout-minutes: 15
     permissions:
       contents: write
       actions: read
@@ -52,14 +209,18 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          pattern: package-*
           path: packages
-      - name: Check version and compare tested packages
-        run: python3 tests/release.py "$GITHUB_REF_NAME" packages
-      - name: Publish stable GitHub release
+      - name: Check version, compare portable archives and collect installers
+        run: |
+          python3 tests/release.py "$GITHUB_REF_NAME" packages
+          cp packages/installer-windows-*/*-setup.exe packages/packages-linux-*/* packages/packages-macos-*/* packages/verified/
+          python3 tools/sbom.py packages/verified
+          python3 tools/build.py sums packages/verified
+          cat packages/verified/SHA256SUMS
+      - name: Create draft GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" packages/verified/* \
+          gh release create "$GITHUB_REF_NAME" packages/verified/* --draft \
             --verify-tag --title "Claude Code Appearance Manager $GITHUB_REF_NAME" \
             --notes-file packages/notes.md

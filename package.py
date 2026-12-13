@@ -20,7 +20,7 @@ if sys.platform == "win32":
     if Path("windows/build.ps1").exists():
         subprocess.run(["pwsh","-NoProfile","-File","windows/build.ps1"],check=True)
 files += ["install.cmd","install.sh","README.md","CHANGELOG.md","docs/INSTALL.md","docs/TROUBLESHOOTING.md",
-          "docs/editor.png","docs/presets.png","security_best_practices_report.md"]
+          "docs/ARCHITECTURE.md","docs/editor.png","docs/presets.png","docs/connection.png","security_best_practices_report.md"]
 dist = Path("dist")
 dist.mkdir(exist_ok=True)
 windows = dist / (stem+"-windows.zip")
@@ -69,6 +69,6 @@ with tempfile.TemporaryDirectory() as temp:
     if "--test" in sys.argv:
         app = root/stem
         shutil.copytree("tests",app/"tests")
-        subprocess.run(["node","--test","tests/core.test.js"],cwd=app,check=True)
+        subprocess.run(["node","--test","tests/core.test.js","tests/connection.test.js"],cwd=app,check=True)
         subprocess.run([sys.executable,"tests/browser.py"],cwd=app,check=True)
 print((dist/"SHA256SUMS").read_text())

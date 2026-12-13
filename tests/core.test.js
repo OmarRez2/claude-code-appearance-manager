@@ -7,6 +7,7 @@ const {spawnSync,spawn} = require('node:child_process')
 const {once} = require('node:events')
 const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(),'cam test '))
 process.env.CLAUDE_CONFIG_DIR=root
+process.env.CAM_APP_HOME=path.join(root,'app home')
 process.env.LOCALAPPDATA=path.join(root,'local')
 delete process.env.CAM_NO_PREVIEW
 if (process.platform==='win32') {
@@ -60,7 +61,7 @@ test('install, malformed settings, hook integration, updates and rollback',()=>{
   assert.equal(read(SETTINGS),'{broken')
   const src='{"nested":{"theme":"retain"},"statusLine":{"type":"command","command":"previous"},"theme":"light"}'
   writeAtomic(SETTINGS,src)
-  setup('connect','--permissions')
+  setup('connect','--permissions','--replace')
   assert.match(current().statusLine.command,/statusline.js/)
   assert.equal(current().hooks.Stop.length,1)
   assert.ok(fs.readdirSync(path.join(DATA,'backups')).some(f=>read(path.join(DATA,'backups',f))===src))
