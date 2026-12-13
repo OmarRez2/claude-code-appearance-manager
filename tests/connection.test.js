@@ -95,6 +95,17 @@ test('Windows command form parses identically in every shell and refuses unsafe 
   assert.equal(connection.parseCommand("'/usr/bin/node' '/h/s.js'").words[1], '/h/s.js')
 })
 
+test('a confirmed plan cannot replace newer edits or silently take over a wrapper', () => {
+  const setup = require('../setup')
+  const plan = setup.planConnect()
+  const external = {statusLine:{type:'command', command:plan.statusLine.command + ' --other'}}
+  writeSettings(external)
+  assert.equal(setup.planConnect().existing, 'third-party')
+  assert.throws(() => setup.connect({replace:true, revision:plan.revision}), /Settings changed/)
+  assert.deepEqual(settings(), external)
+  fs.unlinkSync(SETTINGS)
+})
+
 test('preview mode: nothing configured, no settings file is created', () => {
   const s = status()
   assert.equal(s.health, 'not-connected')
@@ -241,10 +252,20 @@ test('unused runtime folders are collected; referenced ones are kept', () => {
   const rt = path.join(appHome, 'runtime')
   fs.mkdirSync(path.join(rt, 'node18-' + process.platform + '-' + process.arch))
   fs.mkdirSync(path.join(rt, '.stage-00000000-0000-0000-0000-000000000000'))
+  fs.mkdirSync(path.join(rt, '.stage-personal'))
   run(dist, ['cleanup'])
+  assert.ok(fs.existsSync(path.join(rt, '.stage-personal')))
   const left = fs.readdirSync(rt)
   assert.deepEqual(left.filter(n => n.startsWith('node')), [`node${process.versions.node.split('.')[0]}-${process.platform}-${process.arch}`])
-  assert.ok(!left.some(n => n.startsWith('.stage-')))
+  assert.ok(!left.includes('.stage-00000000-0000-0000-0000-000000000000'))
+  const other = path.join(root, 'other config')
+  fs.mkdirSync(other)
+  const legacy = path.join(rt, 'node20-' + process.platform + '-' + process.arch)
+  fs.mkdirSync(legacy)
+  require('../platform').rememberConfigDir(other)
+  fs.writeFileSync(path.join(other, 'settings.json'), JSON.stringify({statusLine:{command:connection.buildCommand(path.join(legacy, 'node'), path.join(other, 'script.js'))}}))
+  run(dist, ['cleanup'])
+  assert.ok(fs.existsSync(legacy), 'another configuration still references the runtime')
   run(dist, ['disconnect'])
 })
 
@@ -280,6 +301,8 @@ test('update check selects the matching asset and verifies checksums', async () 
     assert.equal(i.newer, true)
     assert.equal(i.asset.name, name)
     assert.ok(f.startsWith(path.join(appHome, 'updates')))
+    fs.appendFileSync(f, 'changed')
+    assert.throws(() => update.open(f, i.checksum), /changed after download/)
     sums = `${'0'.repeat(64)}  ${name}\n`
     const bad = await node(env)
     assert.equal(bad.status, 3)

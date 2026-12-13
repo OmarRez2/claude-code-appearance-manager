@@ -62,16 +62,20 @@ function parseCommand(command) {
   if (cur !== null) words.push(cur)
   return {words, style, complex}
 }
-const normalize = p => { const r = path.resolve(p.replace(/^\/([a-zA-Z])\//, '$1:/')); return WIN ? r.toLowerCase() : r }
+const normalize = p => { const r = path.resolve(WIN ? p.replace(/^\/([a-zA-Z])\//, '$1:/') : p); return WIN ? r.toLowerCase() : r }
 const samePath = (a, b) => !!a && !!b && normalize(a) === normalize(b)
 // Which program and script a command runs, when it is a plain two-word invocation.
 function targets(command) {
   const parsed = parseCommand(command)
-  if (!parsed || parsed.complex || parsed.words.length < 2) return {parsed, exe:null, script:null}
+  if (!parsed || parsed.complex || parsed.words.length !== 2) return {parsed, exe:null, script:null}
   return {parsed, exe:parsed.words[0], script:parsed.words[1]}
 }
-const isRenderer = cmd => samePath(targets(cmd).script, engine.RENDERER)
-const isPermissionHook = cmd => samePath(targets(cmd).script, engine.PERMISSION)
+function invokes(cmd, file) {
+  const {exe, script} = targets(cmd)
+  return !!exe && /^node(?:\.exe)?$/i.test(path.basename(exe)) && samePath(script, file)
+}
+const isRenderer = cmd => invokes(cmd, engine.RENDERER)
+const isPermissionHook = cmd => invokes(cmd, engine.PERMISSION)
 const shellCompatible = parsed => !WIN || !parsed || parsed.style === 'drive-quoted' || (parsed.style === 'bare' && !parsed.complex)
 
 // ── sanitizing ────────────────────────────────────────────────────────────
@@ -101,8 +105,8 @@ function claudeVersion(file, timeout = 8000) {
 function settingsState() {
   try {
     const src = storage.read(storage.SETTINGS)
-    if (src === null) return {state:'missing', settings:{}}
-    return {state:'ok', settings:storage.object(src)}
+    if (src === null) return {state:'missing', settings:{}, src}
+    return {state:'ok', settings:storage.object(src), src}
   } catch (e) { return {state:'invalid', settings:null, error:e.code === 'ELOOP' || /linked/i.test(e.message) ? 'linked file refused' : 'not a valid JSON object'} }
 }
 function ledger() {
@@ -132,6 +136,7 @@ async function status({version = false, deep = false, sanitize = false} = {}) {
   out.bundledRuntime = b ? {version:b.manifest.node, path:P(b.exe)} : null
   if (version && storage.claude) out.claude.version = await claudeVersion(storage.claude)
   if (!storage.claude) issue('info', 'claude-missing', 'Claude Code was not found. Preview mode is available; install Claude Code to connect.')
+  if (sanitize && out.engine.state === 'modified') out.engine.message = 'Engine integrity check failed. Preserve the folder for manual review.'
   if (out.engine.state === 'modified') issue('error', 'engine-modified', out.engine.message)
 
   const {state, settings, error} = settingsState()
@@ -178,9 +183,9 @@ async function status({version = false, deep = false, sanitize = false} = {}) {
     return out
   }
   out.statusLine.state = 'managed'
-  out.runtime = runtime.describe(t.exe && path.resolve(t.exe.replace(/^\/([a-zA-Z])\//, '$1:/')), {deep})
+  out.runtime = runtime.describe(t.exe && path.resolve(WIN ? t.exe.replace(/^\/([a-zA-Z])\//, '$1:/') : t.exe), {deep})
   if (sanitize) out.runtime.path = P(out.runtime.path)
-  if (tracked && out.ledger.conflicts.includes('statusLine')) issue('warning', 'external-change', 'The status line command was edited outside the manager. Repair rewrites it after confirmation.')
+  if (tracked && out.ledger.conflicts.includes('statusLine')) issue('warning', 'external-change', 'The status line command was edited outside the manager. Review the changes before reconnecting.')
   if (!tracked) issue('info', 'untracked', 'This connection was made outside the restore ledger; disconnect cannot restore an earlier status line.')
   if (!out.runtime.exists) issue('error', 'runtime-missing', 'The Node.js runtime used by the status line is missing, so Claude Code shows no status line. Use Repair.')
   else if (out.runtime.verified === false) issue('error', 'runtime-modified', 'The managed runtime failed its integrity check. Use Repair.')

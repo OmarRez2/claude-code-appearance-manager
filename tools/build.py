@@ -132,8 +132,11 @@ def payload_files(target: str) -> list[str]:
 
 def stage(target: str, kind: str, out: Path, archive: Path | None = None, require_signature: bool = False) -> Path:
     files = payload_files(target)
-    if target.startswith("win32") and not (ROOT / files[-6]).exists():
-        subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "windows" / "build.ps1")], check=True)
+    if target.startswith("win32") and (ROOT / "windows" / "build.ps1").exists():
+        launcher = ROOT / files[-6]
+        sources = [ROOT / "package.json", *(ROOT / "windows").glob("*.cs"), ROOT / "windows" / "build.ps1", ROOT / "icon.ico"]
+        if not launcher.exists() or any(src.stat().st_mtime_ns > launcher.stat().st_mtime_ns for src in sources):
+            subprocess.run(["pwsh", "-NoProfile", "-File", str(ROOT / "windows" / "build.ps1")], check=True)
     if out.exists():
         shutil.rmtree(out)
     for f in files:

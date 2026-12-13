@@ -44,7 +44,9 @@ function request(url, {maxBytes = 1 << 20, sink = null, redirects = 5, accept = 
       res.on('data', c => {
         size += c.length
         if (size > maxBytes) { res.destroy(Error('Response too large')); return }
-        if (sink) sink(c, size); else chunks.push(c)
+        try {
+          if (sink) sink(c, size); else chunks.push(c)
+        } catch (e) { res.destroy(e); reject(e) }
       })
       res.on('end', () => resolve({size, body:sink ? null : Buffer.concat(chunks)}))
       res.on('error', reject)
@@ -109,6 +111,9 @@ async function download(info, progress = () => {}) {
   if (!info?.asset) throw Error('No download is available for this system. Use the releases page.')
   if (!/^[a-f0-9]{64}$/.test(info.checksum || '')) throw Error('The release has no checksum for this file, so it cannot be verified. Use the releases page.')
   if (!/^[\w.+-]{1,200}$/.test(info.asset.name)) throw Error('Unexpected file name')
+  for (const dir of [platform.APP_HOME, UPDATES]) {
+    if (fs.lstatSync(dir, {throwIfNoEntry:false})?.isSymbolicLink()) throw Error('Refusing linked update folder')
+  }
   fs.mkdirSync(UPDATES, {recursive:true, mode:0o700})
   const file = path.join(UPDATES, info.asset.name)
   const part = file + '.' + crypto.randomUUID() + '.part'
@@ -116,7 +121,7 @@ async function download(info, progress = () => {}) {
   const fd = fs.openSync(part, 'wx', 0o600)
   try {
     const {size} = await request(info.asset.url, {maxBytes:Math.min(info.asset.size, MAX_ASSET), accept:'application/octet-stream',
-      sink:(chunk, received) => { fs.writeSync(fd, chunk); hash.update(chunk); progress({received, total:info.asset.size}) }})
+      sink:(chunk, received) => { if (fs.writeSync(fd, chunk) !== chunk.length) throw Error("Incomplete file write"); hash.update(chunk); progress({received, total:info.asset.size}) }})
     fs.closeSync(fd)
     if (size !== info.asset.size) throw Error('The download was incomplete. Try again.')
     if (hash.digest('hex') !== info.checksum) throw Error('The download does not match the published checksum and was discarded.')
@@ -129,9 +134,11 @@ async function download(info, progress = () => {}) {
   } finally { fs.rmSync(part, {force:true}) }
 }
 // Hand the verified file to the operating system. Called only after the user confirms.
-function open(file) {
+function open(file, checksum) {
   const name = path.basename(file)
   if (path.dirname(path.resolve(file)) !== path.resolve(UPDATES) || !fs.existsSync(file)) throw Error('Unknown update file')
+  if (fs.lstatSync(file).isSymbolicLink() || !fs.statSync(file).isFile() || require('./runtime').sha256File(file) !== checksum)
+    throw Error('The update file changed after download. Download it again.')
   const detached = (cmd, args) => { const c = spawn(cmd, args, {detached:true, stdio:'ignore', windowsHide:false}); c.on('error', () => {}); c.unref() }
   if (name.endsWith('-setup.exe') && platform.WIN) { detached(file, []); return {action:'installer', quit:true, message:'The installer is starting. The manager closes so files can be replaced.'} }
   if (name.endsWith('.dmg') && platform.MAC) { detached('open', [file]); return {action:'dmg', quit:false, message:'Drag the new app onto Applications and choose Replace, then reopen it.'} }

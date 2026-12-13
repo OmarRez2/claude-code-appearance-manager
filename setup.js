@@ -8,7 +8,7 @@ const platform = require('./platform')
 if (require.main === module || process.env.CAM_APPLY_PREFS === '1') platform.applyConfigDir()
 const fs = require('node:fs')
 const path = require('node:path')
-const {randomUUID} = require('node:crypto')
+const {randomUUID,createHash} = require('node:crypto')
 const {spawnSync} = require('node:child_process')
 const {CLAUDE,DATA,SETTINGS,WIN,guard,read,writeAtomic,object,locked,settingsChange,restore,restoreFields,claude,wt,json} = require('./storage')
 const engine = require('./engine')
@@ -117,7 +117,7 @@ function withPermissionHooks(hooksRaw, exe) {
 }
 // Describe exactly what Connect or Repair would write, without writing anything.
 function planConnect({permissions = false} = {}) {
-  const {state, settings} = connection.settingsState()
+  const {state, settings, src} = connection.settingsState()
   if (state === 'invalid') throw Object.assign(Error('settings.json is not a valid JSON object. Fix or restore it before connecting.'),{code:'settings-invalid'})
   const rt = plannedRuntime()
   const command = connection.buildCommand(rt.exe,engine.RENDERER)
@@ -130,6 +130,7 @@ function planConnect({permissions = false} = {}) {
     .some(groups => Array.isArray(groups) && groups.some(g => Array.isArray(g?.hooks) && g.hooks.some(h => connection.isPermissionHook(h?.command))))
   const hooks = permissions || hadHooks ? withPermissionHooks(settings.hooks, rt.exe) : undefined
   return {
+    revision:createHash('sha256').update(src ?? '').digest('hex'),
     settingsFile:SETTINGS, configDir:CLAUDE, existing,
     previous: existing === 'third-party' ? connection.maskSecrets(typeof current?.command === 'string' ? current.command : JSON.stringify(current)).slice(0,300) : null,
     statusLine, hooks, permissions:!!hooks,
@@ -137,8 +138,9 @@ function planConnect({permissions = false} = {}) {
     runtime:rt, engine:engine.state(),
   }
 }
-function connect({permissions = false, replace = false} = {}) {
+function connect({permissions = false, replace = false, revision} = {}) {
   const plan = planConnect({permissions})
+  if (revision !== undefined && revision !== plan.revision) throw Error('Settings changed. Review the connection plan again.')
   if (plan.existing === 'third-party' && !replace) throw Object.assign(Error('Another status line is configured. Confirm replacing it (command line: --replace). It is backed up and restored on disconnect.'),{code:'third-party'})
   ensureEngine()
   const exe = plan.runtime.bundled ? runtime.deploy() : plan.runtime.exe
@@ -146,16 +148,16 @@ function connect({permissions = false, replace = false} = {}) {
   const fields = {}
   if (plan.changes.statusLine) fields.statusLine = plan.statusLine
   if (plan.changes.hooks) fields.hooks = plan.hooks
-  if (Object.keys(fields).length) settingsChange(fields)
+  if (Object.keys(fields).length) settingsChange(fields, plan.revision)
   if (WIN) writeAtomic(path.join(DATA,'node-path.txt'),exe)
   platform.rememberConfigDir(CLAUDE)
   collectRuntimes()
   return {ok:true, changed:Object.keys(fields), runtime:exe}
 }
-function repair() {
+function repair(revision) {
   const plan = planConnect({})
   if (plan.existing !== 'managed') throw Object.assign(Error(plan.existing === 'none' ? 'Not connected. Use Connect.' : 'Another status line is configured. Use Connect to replace it.'),{code:'not-connected'})
-  return connect({replace:false})
+  return connect({replace:false, revision:revision ?? plan.revision})
 }
 function disconnect({forget = false} = {}) {
   const result = restoreFields(['statusLine','hooks'],{forget})
@@ -164,20 +166,27 @@ function disconnect({forget = false} = {}) {
 }
 // Runtime folders referenced by any known Claude configuration are kept.
 function collectRuntimes() {
-  const referenced = new Set()
+  const referenced = new Set([process.execPath])
   const dirs = new Set([CLAUDE, ...platform.readPrefs().knownConfigDirs])
   for (const dir of dirs) {
     const file = path.join(dir,'settings.json')
     let settings
     try {
-      if (!fs.existsSync(file)) continue
+      if (!fs.statSync(file, {throwIfNoEntry:false})) continue
       if (fs.statSync(file).size > 8 << 20) return []
       settings = JSON.parse(fs.readFileSync(file,'utf8').replace(/^﻿/,''))
     } catch { return [] }  // unreadable: keep every runtime
+    if (!settings || typeof settings !== 'object' || Array.isArray(settings)) return []
     const commands = [settings?.statusLine?.command]
     for (const groups of Object.values(settings?.hooks && typeof settings.hooks === 'object' ? settings.hooks : {}))
       for (const g of Array.isArray(groups) ? groups : []) for (const h of Array.isArray(g?.hooks) ? g.hooks : []) commands.push(h?.command)
-    for (const c of commands) { const exe = connection.targets(c).exe; if (exe) referenced.add(exe) }
+    for (const c of commands) {
+      if (typeof c !== 'string') continue
+      const {exe} = connection.targets(c)
+      if (exe) referenced.add(exe)
+      // Wrapped commands can refer to persistent runtimes too. Keep them if attribution is uncertain.
+      if (!exe && c.toLowerCase().includes('node')) return []
+    }
   }
   try { return runtime.collect(referenced) } catch { return [] }
 }

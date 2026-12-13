@@ -7,11 +7,11 @@ let connBusy = false
 
 const HEALTH = {
   connected: ['ok', 'Connected', 'Claude Code shows this status line in new sessions and after its next refresh.'],
-  'needs-attention': ['warn', 'Connected, with suggestions', 'The status line works. A repair would make it more robust.'],
+  'needs-attention': ['warn', 'Connected, with suggestions', 'Review the compatibility and runtime details below.'],
   'not-connected': ['muted', 'Not connected', 'Claude Code does not use this status line yet. Editing and preview work without connecting.'],
   'third-party': ['muted', 'Another status line is configured', 'Claude Code uses a different status line. Connecting replaces it after a backup.'],
   conflict: ['warn', 'Changed outside the manager', 'The settings this manager wrote were edited by something else. Nothing is overwritten without asking.'],
-  broken: ['err', 'Connected but not working', 'Claude Code cannot run the status line. Repair fixes it.'],
+  broken: ['err', 'Connected but not working', 'Check the findings below before repairing the connection.'],
   'settings-invalid': ['err', 'Claude settings cannot be read', 'settings.json is not valid JSON. Fix or restore it; the manager will not touch it until then.'],
 }
 const badge = (kind, text) => h('span', { class: `badge ${kind}` }, text)
@@ -64,7 +64,7 @@ function planBody(plan, verb) {
     ['Node.js runtime', h('span', {}, plan.runtime.bundled ? `Bundled ${plan.runtime.version}, copied to a stable per-user folder` : `This computer’s Node.js ${plan.runtime.version}`, h('br'), pathText(plan.runtime.exe))],
     ['Permission hooks', plan.permissions ? 'Configured (records the permission mode at prompt and turn end)' : 'Not added'],
   ))
-  lines.push(h('p', { class: 'note' }, 'A timestamped backup of settings.json is saved first. Disconnect restores the previous status line, unless it was changed outside the manager in the meantime.'))
+  lines.push(h('p', { class: 'note' }, 'If settings.json exists, a backup is saved before changing it. Disconnect restores the previous status line, unless it was changed outside the manager in the meantime.'))
   if (!plan.changes.statusLine && !plan.changes.hooks) lines.push(h('p', { class: 'note' }, 'The settings already match; only the engine and runtime files are refreshed.'))
   return lines
 }
@@ -77,7 +77,7 @@ async function doConnect({ permissions = false, from = 'connection' } = {}) {
   if (!r) return false
   connBusy = true
   try {
-    const res = await api('/api/connection/connect', { confirm: true, permissions, replace: replacing })
+    const res = await api('/api/connection/connect', { confirm: true, permissions, replace: replacing, revision: plan.revision })
     CONN = res.connection; S = res.state; updateConnPill()
     toast(res.changed.length ? 'Connected. Claude Code picks it up on its next status line refresh; restart open sessions if it does not appear.' : 'Already connected. Files refreshed.')
     if (from === 'connection' || from === 'overview') renderEditor()
@@ -90,17 +90,18 @@ async function doRepair() {
   const r = await confirmBox({ title: 'Repair the connection', body: planBody(plan, 'Repair'), ok: 'Back up and repair' })
   if (!r) return
   try {
-    const res = await api('/api/connection/repair', { confirm: true })
+    const res = await api('/api/connection/repair', { confirm: true, revision: plan.revision })
     CONN = res.connection; S = res.state; updateConnPill(); renderEditor()
     toast(res.changed.length ? 'Repaired. Restart open Claude Code sessions if the status line does not refresh.' : 'Engine and runtime verified. Settings already correct.')
   } catch (e) { toast(e.message, 'err') }
 }
 async function doDisconnect() {
-  const conflict = CONN?.ledger.conflicts.length > 0
+  const conflicts = CONN.ledger.conflicts.filter(k => k === 'statusLine' || k === 'hooks')
+  const conflict = conflicts.length > 0
   const r = await confirmBox({
     title: conflict ? 'Stop managing changed settings?' : 'Disconnect Claude Code',
     body: conflict
-      ? [h('p', {}, `These settings were changed outside the manager: ${CONN.ledger.conflicts.join(', ')}. They will be left exactly as they are; the manager only stops tracking them.`)]
+      ? [h('p', {}, `These settings were changed outside the manager: ${conflicts.join(', ')}. They will be left exactly as they are; the manager only stops tracking them.`)]
       : [h('p', {}, 'Restores the status line and hooks that were configured before you connected (or removes them if there were none).'),
         h('p', { class: 'note' }, 'Your saved themes, appearance settings, backups and preferences are kept. Other Claude Code settings are not touched.')],
     ok: conflict ? 'Stop managing' : 'Disconnect', danger: !conflict,
@@ -121,11 +122,13 @@ async function setPermissions(on) {
 }
 async function changeConfigDir(dir) {
   try {
+    if (S.app.restartable && !await confirmBox({ title: 'Switch configuration folder?', body: [h('p', {}, 'The manager will save this choice and restart. Unapplied edits will be discarded.')], ok: 'Save and restart' })) return
     const r = await api('/api/config-dir', { dir })
+    S.prefs.claudeConfigDir = dir
     if (!r.restartRequired) return toast('That folder is already in use.')
     if (r.restartable) {
-      const ok = await confirmBox({ title: 'Switch configuration folder', body: [h('p', {}, 'The manager restarts to use the new folder. Unapplied edits are discarded.')], ok: 'Restart now' })
-      if (ok) { await api('/api/restart', {}); setTimeout(() => location.reload(), 2500) }
+      await api('/api/restart', {})
+      if (S.app.platform === 'linux') document.body.replaceChildren(h('p', { class: 'note' }, 'Configuration changed. Continue in the new manager tab and close this one.'))
     } else toast('Saved. Close the manager and open it again to use the new folder.', 'warn')
   } catch (e) { toast(e.message, 'err') }
 }
@@ -139,14 +142,14 @@ function connectionActions(c, compact = false) {
   const acts = []
   if (c.health === 'settings-invalid') return [btn('Open backups', () => go('backups'))]
   if (['not-connected', 'third-party'].includes(c.health)) acts.push(btn(c.health === 'third-party' ? 'Replace and connect…' : 'Connect…', () => doConnect({ from: compact ? 'overview' : 'connection' }), { cls: 'primary' }))
-  if (['broken', 'needs-attention'].includes(c.health) || (c.statusLine.state === 'managed' && !compact)) acts.push(btn('Repair…', doRepair, { cls: c.health === 'broken' ? 'primary' : '' }))
-  if (c.ledger.managed.length || c.statusLine.state === 'managed') acts.push(btn('Disconnect…', doDisconnect, { cls: compact ? 'ghost' : '' }))
-  if (c.health === 'conflict' && c.statusLine.state !== 'managed') acts.push(btn('Reconnect…', () => doConnect({ from: compact ? 'overview' : 'connection' })))
+  if (c.engine.state !== 'modified' && (['broken', 'needs-attention'].includes(c.health) || (c.statusLine.state === 'managed' && !compact))) acts.push(btn('Repair…', doRepair, { cls: c.health === 'broken' ? 'primary' : '' }))
+  if (c.ledger.managed.some(k => k === 'statusLine' || k === 'hooks')) acts.push(btn('Disconnect…', doDisconnect, { cls: compact ? 'ghost' : '' }))
+  if (c.ledger.conflicts.some(k => k === 'statusLine' || k === 'hooks')) return [btn('Stop managing…', doDisconnect)]
   return acts
 }
 function paneOverview() {
   const out = [h('h2', {}, 'Overview'), h('p', { class: 'lead' }, 'Design a Claude Code status line and theme, preview it, then apply it. Nothing is written until you press Apply or Connect.')]
-  if (!CONN) { refreshConnection().then(() => { if (tab === 'overview') renderEditor() }); out.push(card('Claude Code', null, h('p', { class: 'empty-note' }, 'Checking…'))); return out }
+  if (!CONN) { out.push(card('Claude Code', null, h('p', { class: 'empty-note' }, 'Checking…'))); return out }
   const [kind, title, text] = HEALTH[CONN.health] || ['muted', CONN.health, '']
   out.push(h('div', { class: 'overview' },
     h('div', { class: `ov-card ${kind}` }, h('div', { class: 'ov-k' }, 'Status line connection'), h('div', { class: 'ov-v' }, title), h('p', {}, text),
@@ -167,7 +170,7 @@ function paneOverview() {
 const DIST_NAMES = { 'windows-installer': 'Windows installer', 'macos-app': 'macOS app', deb: 'Debian/Ubuntu package', appimage: 'AppImage', portable: 'Portable copy' }
 function paneConnection() {
   const out = [h('h2', {}, 'Claude Code connection'), h('p', { class: 'lead' }, 'Claude Code runs a status line command after each update. Connecting points that command at this manager’s renderer. Every change is shown before it is made and backed up.')]
-  if (!CONN) { refreshConnection().then(() => { if (tab === 'connection') renderEditor() }); out.push(h('p', { class: 'empty-note' }, 'Checking…')); return out }
+  if (!CONN) { out.push(h('p', { class: 'empty-note' }, 'Checking…')); return out }
   const c = CONN
   const [kind, title, text] = HEALTH[c.health] || ['muted', c.health, '']
   out.push(card('Status', null,
@@ -192,7 +195,7 @@ function paneConnection() {
     h('div', { class: 'row-inline' },
       h('input', { class: 'text', id: 'cfgDir', type: 'text', value: S.prefs.claudeConfigDir || '', placeholder: 'Default: ~/.claude', 'aria-label': 'Claude configuration folder', style: { flex: '1', minWidth: '240px' } }),
       btn('Use folder', () => changeConfigDir($('cfgDir').value.trim() || null), { disabled: c.config.source === 'environment' }),
-      S.prefs.claudeConfigDir ? btn('Use default', () => changeConfigDir(null), { cls: 'ghost' }) : null)))
+      S.prefs.claudeConfigDir && c.config.source !== 'environment' ? btn('Use default', () => changeConfigDir(null), { cls: 'ghost' }) : null)))
   out.push(card('Command line', null, h('p', { class: 'muted' }, 'The same checks and actions are available in a terminal from the application folder:'),
     h('pre', { class: 'cli' }, 'node setup.js status\nnode setup.js connect [--permissions] [--replace]\nnode setup.js repair\nnode setup.js disconnect'), link('statusline-docs', 'Claude Code status line documentation')))
   return out
@@ -209,7 +212,7 @@ function paneBackups() {
           btn('Restore', async () => {
             const ok = await confirmBox({ title: 'Return to this restore point?', body: [h('p', {}, 'The status line configuration, Claude Code theme and terminal profile go back to how they were. Your current files are kept as a new restore point.')], ok: 'Restore' })
             if (!ok) return
-            try { const r = await api('/api/history/restore', { id: x.id }); S = r.state; const c = S.active || S.presets[0].config; appliedJSON = S.active ? JSON.stringify(c) : ''; loadConfig(c); toast('Restored.') } catch (e) { toast(e.message, 'err') }
+            try { const r = await api('/api/history/restore', { id: x.id, confirm: true }); S = r.state; const c = S.active || S.presets[0].config; appliedJSON = S.active ? JSON.stringify(c) : ''; loadConfig(c); toast('Restored.') } catch (e) { toast(e.message, 'err') }
           }, { cls: 'small' })))) : h('p', { class: 'empty-note' }, 'No restore points yet. One is created each time you press Apply.')),
       card('Settings backups', 'settings.json and managed files',
         h('p', { class: 'muted' }, 'Copies are kept in the backups folder. To restore one by hand, close Claude Code and copy it back over the original.'),
@@ -236,7 +239,7 @@ function paneBackups() {
   }).catch((e) => box.replaceChildren(h('p', { class: 'empty-note' }, e.message)))
   return out
 }
-const engineText = (e) => ({ ok: 'Installed', missing: 'Not installed yet', modified: 'Modified — use Repair' }[e.state] || e.state) + (e.version ? ` · ${e.version}` : '')
+const engineText = (e) => ({ ok: 'Installed', missing: 'Not installed yet', modified: 'Modified — preserve for manual review' }[e.state] || e.state) + (e.version ? ` · ${e.version}` : '')
 let updateInfo = null, updatePoll = null
 function paneSettings() {
   const out = [h('h2', {}, 'Settings')]
@@ -295,7 +298,7 @@ async function copyDiagnostics() {
 // ── first-run guide ──
 async function onboarding(force = false) {
   if (!force && S.prefs.onboarded) return
-  if (!CONN) await refreshConnection()
+  if (!CONN && !await refreshConnection()) return
   const steps = [
     () => [h('h3', {}, 'Welcome'), h('p', {}, 'This app designs the Claude Code status line, Claude Code colour theme and an optional Windows Terminal profile, with a live preview.'),
       h('p', {}, 'Nothing on your computer changes until you press Apply (appearance files) or Connect (Claude Code settings). Both can be undone.'),

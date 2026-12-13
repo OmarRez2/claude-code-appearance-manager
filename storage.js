@@ -86,8 +86,9 @@ function applyFiles(values) {
   }
   transaction([[ledger,json(book)], ...changes])
 }
-function settingsChange(fields) {
+function settingsChange(fields, revision) {
   const src = read(SETTINGS)
+  if (revision !== undefined && digest(src ?? '') !== revision) throw Error('Settings changed. Review the connection plan again.')
   const s = object(src)
   const book = object(read(ledger))
   book.createdSettings ??= src === null
@@ -108,6 +109,7 @@ function releaseTheme() {
   const entry = book.fields?.theme
   if (!entry) throw Error('Choose another theme in Claude Code before undoing.')
   const settings = object(read(SETTINGS))
+  if (json(settings.theme) !== json(entry.value)) throw Error('External change in theme. Review before restoring.')
   settings.theme = entry.original
   delete book.fields.theme
   backup(SETTINGS)

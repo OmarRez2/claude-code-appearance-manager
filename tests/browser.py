@@ -28,11 +28,13 @@ def exercise(page):
     assert "#" not in page.url
     # First launch: the guide appears once and changes nothing.
     expect(loc("dialog.onboarding")).to_be_visible()
+    page.keyboard.press("Control+Enter")
     for _ in range(3):
         click("Next")
     loc("dialog.onboarding .ob-body").get_by_text("Pick a starting point").wait_for(state="detached")
     page.get_by_role("button", name="Use preview mode", exact=True).or_(page.get_by_role("button", name="Finish", exact=True)).click()
     expect(loc("dialog.onboarding")).to_have_count(0)
+    assert not (Path(root)/"appearance-manager-data/config.json").exists(), "shortcuts must respect modal dialogs"
     assert not (Path(root)/"settings.json").exists(), "the guide must not write Claude settings"
     expect(loc("#editor")).to_contain_text("Status line connection")
     click("Status line")
@@ -88,6 +90,7 @@ def exercise(page):
     loc("#colsRange").press("End")
     loc("#sampleSel").select_option("fresh")
     expect(loc("#termBody")).to_contain_text("Thinking OFF")
+    assert loc("#preview").evaluate("p => p.scrollWidth <= p.clientWidth + 1"), "Fit must show the whole 240-column terminal"
     if "--screenshots" in sys.argv:
         loc("#toasts .toast").first.wait_for(state="hidden",timeout=15000)
         shoot(page, "docs/presets.png")

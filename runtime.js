@@ -112,17 +112,18 @@ function describe(exe, {deep = false} = {}) {
 }
 // Remove interrupted stages, superseded copies and runtime folders nothing refers to.
 function collect(referenced = new Set()) {
-  if (!fs.existsSync(RUNTIME_HOME) || lstatNoLink(RUNTIME_HOME)?.isSymbolicLink()) return []
+  lstatNoLink(path.dirname(RUNTIME_HOME))
+  if (!lstatNoLink(RUNTIME_HOME)) return []
   const keep = new Set([...referenced].map(p => WIN ? path.resolve(p).toLowerCase() : path.resolve(p)))
   const b = bundled()
   const current = b ? targetDir(b.manifest) : null
   const removed = []
   for (const name of fs.readdirSync(RUNTIME_HOME)) {
     const dir = path.join(RUNTIME_HOME, name)
-    const leftover = /^\.stage-|\.old-[0-9a-f-]{36}$/.test(name)
+    const leftover = /^(?:\.stage-|node\d+-[a-z0-9]+-[a-z0-9]+\.old-)[0-9a-f-]{36}$/.test(name)
     const versioned = /^node\d+-[a-z0-9]+-[a-z0-9]+$/.test(name)
     if (!leftover && !versioned) continue
-    if (versioned && (dir === current || [...keep].some(k => k.startsWith((WIN ? dir.toLowerCase() : dir) + path.sep)))) continue
+    if (dir === current || [...keep].some(k => k.startsWith((WIN ? dir.toLowerCase() : dir) + path.sep))) continue
     try { fs.rmSync(dir, {recursive:true, force:true}); removed.push(name) } catch { /* in use */ }
   }
   return removed

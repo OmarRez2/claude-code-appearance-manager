@@ -435,7 +435,8 @@ function paneTheme() {
   ]
 }
 async function activate() {
-  try { const r = await api('/api/activate', {}); S = r.state; toast('Claude Code now uses this theme.'); renderEditor() } catch (e) { toast(e.message, 'err') }
+  if (!await dialog({ title: 'Activate the applied theme?', text: 'This changes the theme in Claude Code settings. The manager backs up the existing settings first.', input: false, ok: 'Activate' })) return
+  try { const r = await api('/api/activate', { confirm: true }); S = r.state; toast('Claude Code now uses this theme.'); renderEditor() } catch (e) { toast(e.message, 'err') }
 }
 
 // ───────────────────────── Terminal pane ─────────────────────────
@@ -619,8 +620,9 @@ function fitPreview() {
   term.style.zoom = '1'
   if (!$('fitBox').checked) return
   const avail = $('preview').clientWidth - 34
-  const natural = $('termBody').scrollWidth
-  if (natural > avail) term.style.zoom = String(Math.max(0.35, avail / natural))
+  const body = $('termBody')
+  const natural = Math.max(term.offsetWidth, body.scrollWidth + 2)
+  if (natural > avail && avail > 0) term.style.zoom = String((avail - 2) / natural)
 }
 function conversation() {
   const sp = (col, text, extra = {}) => h('span', { style: { color: col, ...extra } }, text)
@@ -676,7 +678,7 @@ async function undoApply() {
   const ok = await dialog({ title: 'Undo the last Apply?', text: 'Restores the status line, Claude Code theme and terminal profile files as they were before the last Apply.', input: false, ok: 'Undo apply' })
   if (!ok) return
   try {
-    const r = await api('/api/undo', {})
+    const r = await api('/api/undo', { confirm: true })
     S = r.state
     const c = S.active || S.presets[0].config
     appliedJSON = S.active ? JSON.stringify(c) : ''; loadConfig(c)
@@ -762,7 +764,7 @@ async function start() {
   for (const b of document.querySelectorAll('[data-cols]')) b.onclick = () => { previewCols = +b.dataset.cols; $('colsRange').value = previewCols; $('colsVal').textContent = previewCols; schedulePreview() }
   window.addEventListener('resize', () => { clearTimeout(window.__fitT); window.__fitT = setTimeout(fitPreview, 120) })
   document.addEventListener('keydown', (e) => {
-    if ($('dlg').open || !(e.ctrlKey || e.metaKey)) return
+    if (document.querySelector('dialog[open]') || !(e.ctrlKey || e.metaKey)) return
     const inText = /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName) && document.activeElement.type === 'text'
     if (e.key === 'z' && !inText) { e.preventDefault(); $('undoBtn').click() }
     else if ((e.key === 'y' || (e.shiftKey && e.key === 'Z')) && !inText) { e.preventDefault(); $('redoBtn').click() }
@@ -770,7 +772,7 @@ async function start() {
     else if (e.key === 'Enter') { e.preventDefault(); applyNow() }
   })
   $('connPill').onclick = () => go('connection')
-  refreshConnection({ version: false }).then(() => { renderTabs(); if (tab === 'overview') renderEditor(); onboarding() })
+  refreshConnection({ version: false }).then(() => { renderTabs(); if (tab === 'overview' || tab === 'connection') renderEditor(); if (CONN) onboarding() })
   setInterval(() => api('/api/ping', {}).then((r) => {
     if (sample==='live' && r.timestamp !== S.timestamp) { S.timestamp=r.timestamp; schedulePreview() }
     if (r.fonts !== null && !S.fonts) api('/api/fonts').then((f) => { S.fonts = f.fonts; if (tab === 'terminal') renderEditor() }).catch(() => {})

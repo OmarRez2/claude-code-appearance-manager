@@ -18,7 +18,7 @@
 
 **No status line on Windows, or only in Git Bash.** Open **Connection**. A warning about PowerShell means the command uses the 1.0.x form that PowerShell cannot parse; choose **Repair**. Claude Code uses Git Bash when installed and PowerShell otherwise.
 
-**Connection says "Connected but not working".** The runtime or renderer it points to is missing or failed its integrity check, for example after deleting the app home or the `appearance-manager-data/app` folder. Choose **Repair**, or run `node setup.js repair --yes` from any copy of the application.
+**Connection says "Connected but not working".** The runtime or renderer it points to is missing or failed its integrity check, for example after deleting the app home or the `appearance-manager-data/app` folder. Choose **Repair**, or run `node setup.js repair --yes` from a fresh distribution. If the engine is marked modified, preserve it for manual review. Repair refuses to overwrite modified files.
 
 **"The path contains a character the Windows shells interpret".** The Claude configuration folder or the per-user app home contains `$`, `%`, a backtick or a quote. Use a configuration folder without those characters (`CLAUDE_CONFIG_DIR`), or set `CAM_APP_HOME` to such a folder before connecting.
 

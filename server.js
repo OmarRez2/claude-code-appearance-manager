@@ -165,6 +165,7 @@ function restoreSnapshot(id) {
   const mark = path.join(HISTORY_DIR, at+'-'+crypto.randomUUID()+'.json')
   writeAtomic(mark, json({at,reason:'restore point',name:activeConfig()?.name,files:current}))
   try { putBack(files) } catch (e) { fs.unlinkSync(mark); throw e }
+  for (const old of historyList().slice(HISTORY_KEEP)) fs.unlinkSync(path.join(HISTORY_DIR,old.id))
   return {ok:true,restored:item,config:activeConfig()}
 }
 function activeConfig() {
@@ -337,7 +338,7 @@ function createBackup() {
 }
 function reveal(what) {
   const dirs = { backups: BACKUPS_DIR, data: DATA, appHome: platform.APP_HOME, updates: update.UPDATES }
-  const dir = dirs[what]
+  const dir = Object.hasOwn(dirs, what) && dirs[what]
   if (!dir) throw Error('Unknown folder')
   fs.mkdirSync(guard(dir), { recursive: true, mode: 0o700 })
   const [cmd, a] = WIN ? ['explorer.exe', [dir]] : process.platform === 'darwin' ? ['open', [dir]] : ['xdg-open', [dir]]
@@ -355,7 +356,7 @@ const LINKS = {
   webview2: 'https://developer.microsoft.com/microsoft-edge/webview2/',
 }
 function openLink(which) {
-  const url = LINKS[which]
+  const url = Object.hasOwn(LINKS, which) && LINKS[which]
   if (!url) throw Error('Unknown link')
   const [cmd, a] = WIN ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]] : process.platform === 'darwin' ? ['open', [url]] : ['xdg-open', [url]]
   const child = spawn(cmd, a, { detached: true, stdio: 'ignore', windowsHide: true })
@@ -445,6 +446,13 @@ async function handle(req, res) {
   lastPing = Date.now()
   const route = `${req.method} ${url.pathname}`
   try {
+    if (['POST /api/activate', 'POST /api/undo', 'POST /api/history/restore'].includes(route)) {
+      const b = await readBody(req)
+      if (b?.confirm !== true) return send(res, 400, { ok: false, error: 'Confirmation required' })
+      const result = locked(() => route.endsWith('/activate') ? activateTheme()
+        : route.endsWith('/undo') ? undoLast() : restoreSnapshot(String(b.id || '')))
+      return send(res, 200, { ...result, state: state() })
+    }
     switch (route) {
       case 'GET /api/state': return send(res, 200, state())
       case 'POST /api/ping': return send(res, 200, { ok: true, timestamp:process.env.CAM_NO_PREVIEW === '1' ? null : readJson(LAST_INPUT)?._at || null, fonts: fontList ? fontList.length : null })
@@ -452,8 +460,6 @@ async function handle(req, res) {
       case 'POST /api/preview': { const b = await readBody(req); return send(res, 200, preview(b.config, b.cols, b.sample)) }
       case 'POST /api/validate': { const b = await readBody(req); return send(res, 200, { ok: true, config: validateConfig(b.config) }) }
       case 'POST /api/apply': { const b = await readBody(req); return send(res, 200, { ...locked(()=>applyConfig(b.config, 'apply')), state: state() }) }
-      case 'POST /api/undo': { const r = locked(()=>undoLast()); return send(res, 200, { ...r, state: state() }) }
-      case 'POST /api/activate': { const r = locked(()=>activateTheme()); return send(res, 200, { ...r, state: state() }) }
       case 'POST /api/themes/save': { const b = await readBody(req); const r = locked(()=>saveTheme(b.config, b.id)); return send(res, 200, { ...r, state: state() }) }
       case 'POST /api/themes/delete': { const b = await readBody(req); const r = locked(()=>deleteTheme(b.id)); return send(res, 200, { ...r, state: state() }) }
       case 'POST /api/open-terminal': {
@@ -465,17 +471,17 @@ async function handle(req, res) {
         return send(res, 200, { ok: true })
       }
       case 'GET /api/connection': return send(res, 200, { ok: true, ...(await connection.status({ version: url.searchParams.get('version') === '1', deep: url.searchParams.get('deep') === '1' })) })
-      case 'POST /api/connection/plan': { const b = await readBody(req); return send(res, 200, { ok: true, plan: setup.planConnect({ permissions: b.permissions === true }) }) }
+      case 'POST /api/connection/plan': { const b = await readBody(req); const {hooks, ...plan} = setup.planConnect({ permissions: b.permissions === true }); return send(res, 200, { ok: true, plan }) }
       case 'POST /api/connection/connect': {
         const b = await readBody(req)
         if (b.confirm !== true) return send(res, 400, { ok: false, error: 'Confirmation required' })
-        const r = locked(() => setup.connect({ permissions: b.permissions === true, replace: b.replace === true }))
+        const r = locked(() => setup.connect({ permissions: b.permissions === true, replace: b.replace === true, revision: b.revision }))
         return send(res, 200, { ...r, connection: await connection.status({ deep: true }), state: state() })
       }
       case 'POST /api/connection/repair': {
         const b = await readBody(req)
         if (b.confirm !== true) return send(res, 400, { ok: false, error: 'Confirmation required' })
-        const r = locked(() => setup.repair())
+        const r = locked(() => setup.repair(b.revision))
         return send(res, 200, { ...r, connection: await connection.status({ deep: true }), state: state() })
       }
       case 'POST /api/connection/disconnect': {
@@ -506,6 +512,7 @@ async function handle(req, res) {
         return send(res, 200, { ok: true, state: state() })
       }
       case 'POST /api/config-dir': {
+        if (platform.configSource() === 'environment') throw Error('CLAUDE_CONFIG_DIR overrides the configuration folder.')
         const b = await readBody(req)
         const dir = b.dir === null ? null : typeof b.dir === 'string' ? b.dir.trim() : undefined
         if (dir !== null && (!dir || dir.length > 1000 || !path.isAbsolute(dir) || /[\x00-\x1f]/.test(dir))) return send(res, 400, { ok: false, error: 'Enter an absolute folder path.' })
@@ -519,7 +526,6 @@ async function handle(req, res) {
         return setTimeout(() => shutdown(platform.RESTART_CODE), 150)
       case 'GET /api/backups': return send(res, 200, { ok: true, backups: listBackups(), history: historyList(), engine: engine.state(), previous: engine.state(engine.PREVIOUS) })
       case 'POST /api/backups/create': return send(res, 200, locked(() => createBackup()))
-      case 'POST /api/history/restore': { const b = await readBody(req); const r = locked(() => restoreSnapshot(String(b.id || ''))); return send(res, 200, { ...r, state: state() }) }
       case 'POST /api/open-link': { const b = await readBody(req); return send(res, 200, openLink(String(b.which || ''))) }
       case 'POST /api/reveal': { const b = await readBody(req); return send(res, 200, reveal(String(b.what || ''))) }
       case 'POST /api/update/check': updateState.error = null; updateState.info = await update.check(); return send(res, 200, { ok: true, ...updateState.info })
@@ -527,7 +533,8 @@ async function handle(req, res) {
         if (updateState.busy) return send(res, 409, { ok: false, error: 'A download is already running.' })
         if (!updateState.info?.newer) return send(res, 400, { ok: false, error: 'Check for updates first.' })
         Object.assign(updateState, { busy: true, error: null, file: null, progress: { received: 0, total: updateState.info.asset?.size || 0 } })
-        update.download(updateState.info, (p) => { updateState.progress = p }).then((f) => { updateState.file = f })
+        const downloadInfo = updateState.info
+        update.download(downloadInfo, (p) => { updateState.progress = p }).then((f) => { updateState.file = f; updateState.checksum = downloadInfo.checksum })
           .catch((e) => { updateState.error = e.message }).finally(() => { updateState.busy = false })
         return send(res, 200, { ok: true })
       }
@@ -535,7 +542,7 @@ async function handle(req, res) {
       case 'POST /api/update/open': {
         const b = await readBody(req)
         if (b.confirm !== true || !updateState.file) return send(res, 400, { ok: false, error: 'Download and confirm first.' })
-        const r = update.open(updateState.file)
+        const r = update.open(updateState.file, updateState.checksum)
         send(res, 200, { ok: true, ...r })
         if (r.quit) setTimeout(shutdown, 600)
         return

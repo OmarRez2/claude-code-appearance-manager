@@ -130,10 +130,11 @@ test('loopback access, previews, theme library, activate, apply and undo',async 
   assert.equal(state.terminalAvailable,process.platform==='win32')
   if(state.terminalAvailable) assert.equal(JSON.parse(read(FRAGMENT_FILE)).profiles[0].font.size,17)
   else assert.ok(!FRAGMENT_FILE || !fs.existsSync(FRAGMENT_FILE))
-  await api('activate',{})
+  for (const route of ['activate','undo','history/restore']) assert.equal((await send(route,{})).status,400)
+  await api('activate',{confirm:true})
   assert.equal(current().theme,'custom:appearance-manager')
   assert.equal(current().nested.theme,'retain')
-  assert.equal((await api('undo',{})).config.name,'Compact')
+  assert.equal((await api('undo',{confirm:true})).config.name,'Compact')
   const exit=once(child,'exit')
   await api('quit',{})
   await exit

@@ -116,17 +116,18 @@ jobs:
           for image in debian:12 ubuntu:22.04 ubuntu:24.04; do
             docker run --rm -v "$PWD:/src:ro" "$image" sh -ec '
               apt-get update -qq && apt-get install -y -qq /src/dist/*-linux-${{ matrix.deb }}.deb >/dev/null
-              export CLAUDE_CONFIG_DIR="/tmp/claude config" HOME=/tmp/home; mkdir -p "$CLAUDE_CONFIG_DIR" "$HOME"
+              export CLAUDE_CONFIG_DIR="/tmp/claude config" HOME=/tmp/home CAM_APP_HOME=/tmp/home/.local/share/claude-code-appearance-manager; mkdir -p "$CLAUDE_CONFIG_DIR" "$HOME"
               echo "{\"model\":\"opus\"}" > "$CLAUDE_CONFIG_DIR/settings.json"
               app=/opt/claude-code-appearance-manager
               $app/runtime/bin/node $app/setup.js connect
               cmd=$($app/runtime/bin/node -p "require(process.env.CLAUDE_CONFIG_DIR+\"/settings.json\").statusLine.command")
               echo "{\"model\":{\"display_name\":\"Opus\"}}" | sh -c "$cmd" | grep -q Opus
               $app/runtime/bin/node $app/setup.js status --json | grep -q "\"health\": \"connected\""
+              cp "$app/runtime/bin/node" /tmp/check-node
               apt-get remove -y -qq claude-code-appearance-manager >/dev/null
               echo "{\"model\":{\"display_name\":\"Opus\"}}" | sh -c "$cmd" | grep -q Opus  # survives removal
               "$HOME/.local/share/claude-code-appearance-manager/runtime/"node24-*/bin/node "$CLAUDE_CONFIG_DIR/appearance-manager-data/app/setup.js" disconnect
-              "$HOME/.local/share/claude-code-appearance-manager/runtime/"node24-*/bin/node -e "require(\"node:assert/strict\").deepEqual(require(process.env.CLAUDE_CONFIG_DIR+\"/settings.json\"), {model:\"opus\"})"
+              /tmp/check-node -e "require(\"node:assert/strict\").deepEqual(require(process.env.CLAUDE_CONFIG_DIR+\"/settings.json\"), {model:\"opus\"})"
               echo "$0 ok"' "$image"
           done
       - name: Test the AppImage (extract-and-run; FUSE mounting is not available on hosted runners)
@@ -134,7 +135,7 @@ jobs:
           for image in fedora:41 ubuntu:22.04; do
             docker run --rm -v "$PWD:/src:ro" "$image" sh -ec '
               cp /src/dist/*-linux-${{ matrix.appimage }}.AppImage /tmp/app.AppImage
-              export APPIMAGE_EXTRACT_AND_RUN=1 CLAUDE_CONFIG_DIR=/tmp/cfg HOME=/tmp/home; mkdir -p /tmp/cfg /tmp/home
+              export APPIMAGE_EXTRACT_AND_RUN=1 CLAUDE_CONFIG_DIR=/tmp/cfg HOME=/tmp/home CAM_APP_HOME=/tmp/home/.local/share/claude-code-appearance-manager; mkdir -p /tmp/cfg /tmp/home
               (/tmp/app.AppImage --no-open > /tmp/url & ); for i in $(seq 60); do [ -s /tmp/url ] && break; sleep 0.5; done
               grep -Eq "^http://127\.0\.0\.1:[0-9]+/#[0-9a-f]{48}$" /tmp/url
               echo "$0 ok"' "$image"
@@ -153,7 +154,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64, runner: macos-15 }
+          - { arch: arm64, runner: macos-latest }
           - { arch: x64, runner: macos-15-intel }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -166,6 +167,8 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Build app and DMG (ad-hoc signed, not notarized)
+        env:
+          REQUIRE_SIGNATURE: "1"
         run: installer/macos/build.sh ${{ matrix.arch }}
       - name: Test the mounted DMG in isolation
         run: |
