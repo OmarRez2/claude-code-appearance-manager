@@ -8,18 +8,20 @@ Design a Claude Code status line in a local editor. Drag components into rows, t
 
 ## Start here
 
-Download from the [latest release](https://github.com/OmarRez2/claude-code-appearance-manager/releases/latest) and compare the file with `SHA256SUMS`:
+Download from the [latest release](https://github.com/OmarRez2/claude-code-appearance-manager/releases/latest) and verify the file against [SHA256SUMS](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/SHA256SUMS). See the [SPDX SBOM](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0.spdx.json) for bundled components.
 
 | Platform | Download | Notes |
 | --- | --- | --- |
-| Windows 10/11 x64 | `…-windows-x64-setup.exe` | Per-user, no admin rights. Unsigned: SmartScreen may warn. |
-| Windows on ARM | `…-windows-arm64-setup.exe` | Experimental. |
-| macOS 13.5+ | `…-macos-arm64.dmg` / `…-macos-x64.dmg` | Not notarized: approve once in Privacy & Security. |
-| Debian/Ubuntu | `…-linux-amd64.deb` / `…-linux-arm64.deb` | `sudo apt install ./<file>` |
-| Other Linux | `…-linux-x86_64.AppImage` / `…-linux-aarch64.AppImage` | `chmod +x`, then run. |
-| Any, with Node.js 22+ | portable ZIP / tar.gz | `node setup.js install`, then `node setup.js start`. |
+| Windows 10/11 x64 | [x64 installer](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-windows-x64-setup.exe) | Per-user, no admin rights. Unsigned: SmartScreen may warn. |
+| Windows on ARM | [ARM64 installer](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-windows-arm64-setup.exe) | Experimental. |
+| macOS 13.5+ | [Apple silicon](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-macos-arm64.dmg) / [Intel](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-macos-x64.dmg) | Not notarized: approve once in Privacy & Security. |
+| Debian/Ubuntu | [amd64](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-linux-amd64.deb) / [arm64](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-linux-arm64.deb) | `sudo apt install ./<file>` |
+| Other Linux | [x86_64](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-linux-x86_64.AppImage) / [aarch64](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-linux-aarch64.AppImage) | `chmod +x`, then run. |
+| Any, with Node.js 22+ | [Windows ZIP](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-windows.zip) / [macOS and Linux](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0-macos-linux.tar.gz) | `node setup.js install`, then `node setup.js start`. |
 
-Installers include their own Node.js. Opening the app changes nothing: a short guide explains the steps, and Claude Code settings change only when you choose **Connect** and confirm. Connect shows the exact change, backs up `settings.json` and can be undone with **Disconnect**. The status line keeps working if you update or uninstall the app. See [installation and recovery](docs/INSTALL.md), including upgrading from 1.0.x.
+**ARM64 packages for Windows, Apple silicon and Linux are experimental** pending independent real-hardware validation.
+
+Installers include Node.js. Opening the app leaves Claude Code settings alone. For a 1.0.x upgrade, choose **Connection → Repair** to migrate the status line. Connect shows the exact change, backs up `settings.json` and can be undone with **Disconnect**. The status line keeps working if you update or uninstall the app. See [installation and recovery](docs/INSTALL.md), including upgrading from 1.0.x.
 
 ![Connection page showing status, details and the optional permission hooks](docs/connection.png)
 

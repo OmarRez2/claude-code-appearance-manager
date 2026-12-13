@@ -1,9 +1,13 @@
 # Installation and recovery
 
+[Download v1.1.0 for your platform](https://github.com/OmarRez2/claude-code-appearance-manager/releases/tag/v1.1.0) · [Checksums](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/SHA256SUMS) · [SBOM](https://github.com/OmarRez2/claude-code-appearance-manager/releases/download/v1.1.0/claude-code-appearance-manager-1.1.0.spdx.json)
+
+ARM64 packages for Windows, Apple silicon and Linux are experimental pending independent real-hardware checks.
+
 Installing or opening the manager never changes Claude Code settings. The status line is enabled only when you
 choose **Connect** and confirm the change, and every change is backed up first.
 
-Release files are **not code-signed**. Each release lists SHA-256 checksums in `SHA256SUMS`: compare with
+Windows installers are unsigned. macOS apps use ad-hoc signatures without notarization. Each release lists SHA-256 checksums in `SHA256SUMS`: compare with
 `Get-FileHash <file> -Algorithm SHA256` (PowerShell), `shasum -a 256 <file>` (macOS) or `sha256sum <file>`
 (Linux). A checksum detects a damaged or swapped download; it does not prove who published the file.
 

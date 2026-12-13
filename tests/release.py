@@ -40,8 +40,8 @@ with (out/"SHA256SUMS").open("w",encoding="ascii",newline="\n") as sums:
         (out/file.name).write_bytes(data)
         sums.write(sha256(data).hexdigest()+"  "+file.name+"\n")
 notes = Path("CHANGELOG.md").read_text(encoding="utf8").split("## "+version+"\n",1)[1].split("\n## ",1)[0]
-(root/"notes.md").write_text(notes.strip()+"\n\nDownload the appropriate archive and verify SHA256SUMS. "
+(root/"notes.md").write_text(notes.strip()+"\n\nDownload the installer or portable archive for your platform and verify SHA256SUMS. "
     "See the [installation guide](https://github.com/OmarRez2/claude-code-appearance-manager/blob/"+tag+"/docs/INSTALL.md). "
-    "Windows users upgrading from 1.0.0 can run \x60node setup.js update\x60 from the extracted ZIP. "
-    "The packages are unsigned.\n",encoding="utf8")
+    "Upgrading from 1.0.x? Open Connection and choose Repair to migrate your status line. "
+    "Hosted tests cover isolated profiles. Desktop trust prompts, taskbar pinning and live sessions require manual verification.\n",encoding="utf8")
 print((out/"SHA256SUMS").read_text())

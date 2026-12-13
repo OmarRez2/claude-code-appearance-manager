@@ -2,6 +2,7 @@
 
 ## 1.1.0
 
+- ARM64 packages on all platforms are experimental pending independent hardware validation. Windows installers are unsigned. macOS apps use ad-hoc signatures without notarization.
 - Added installers that bundle Node.js 24 LTS: a per-user Windows installer (x64; ARM64 experimental), macOS DMGs for Apple silicon and Intel, and Linux `.deb` packages and AppImages for x64 and arm64. Portable archives remain available.
 - Fixed the Windows status line under PowerShell: commands now use a form that Git Bash, PowerShell 5.1, PowerShell 7 and cmd.exe all run, including paths with spaces, apostrophes and non-Latin characters.
 - The status line now runs from a persistent per-user runtime, so updating, moving or uninstalling the application no longer breaks it.
